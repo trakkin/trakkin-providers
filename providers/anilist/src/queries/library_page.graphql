@@ -1,0 +1,16 @@
+query LibraryPage($userId: Int!, $chunk: Int!) {
+  MediaListCollection(userId: $userId, type: ANIME, chunk: $chunk, perChunk: 500, sort: [MEDIA_ID]) {
+    hasNextChunk
+    lists {
+      entries {
+        status
+        media {
+          id
+          title {
+            userPreferred
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,69 @@
+use std::collections::BTreeMap;
+
+use futures_util::{
+    StreamExt, TryStreamExt,
+    stream::{iter, try_unfold},
+};
+use trakkin_provider_sdk::{Item, ItemStream, LibraryProvider, Status, async_trait};
+
+use crate::client::{AniListClient, AniListError, Entry};
+
+pub struct AniListLibrary {
+    client: AniListClient,
+}
+
+impl AniListLibrary {
+    pub fn new(client: AniListClient) -> Self {
+        Self { client }
+    }
+}
+
+impl From<AniListError> for Status {
+    fn from(error: AniListError) -> Self {
+        let message = error.to_string();
+        match error {
+            AniListError::InvalidToken(_) | AniListError::Unauthorized => {
+                Self::unauthenticated(message)
+            }
+            AniListError::RateLimited(_) => Self::resource_exhausted(message),
+            AniListError::Graphql(_) => Self::internal(message),
+            AniListError::Transport(_) => Self::unavailable(message),
+        }
+    }
+}
+
+#[async_trait]
+impl LibraryProvider for AniListLibrary {
+    async fn list_items(&self) -> Result<ItemStream, Status> {
+        let client = self.client.clone();
+        let user_id = client.viewer_id().await?;
+        let pages = try_unfold(Some(1), move |chunk| {
+            let client = client.clone();
+            async move {
+                let Some(chunk) = chunk else {
+                    return Ok::<_, Status>(None);
+                };
+                let (entries, more) = client.library_page(user_id, chunk).await?;
+                Ok(Some((items(entries), more.then_some(chunk + 1))))
+            }
+        });
+        Ok(pages
+            .map_ok(|items| iter(items).map(Ok))
+            .try_flatten()
+            .boxed())
+    }
+}
+
+fn items(entries: Vec<Entry>) -> impl Iterator<Item = Item> {
+    // An entry appears once for its status and again in every custom list it belongs to.
+    let entries: BTreeMap<_, _> = entries
+        .into_iter()
+        .map(|entry| (entry.media.id, entry))
+        .collect();
+    entries.into_iter().map(|(id, entry)| Item {
+        key: id.to_string(),
+        title: entry.media.title.user_preferred,
+        references: vec![format!("co.anilist://media/{id}")],
+        completed: matches!(entry.status.as_deref(), Some("COMPLETED" | "REPEATING")),
+    })
+}
