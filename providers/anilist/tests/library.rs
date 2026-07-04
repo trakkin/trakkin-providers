@@ -58,7 +58,7 @@ async fn lists_every_entry_once() {
     .await;
 
     let items: Vec<Item> = library
-        .list_items()
+        .list_items("anime")
         .await
         .unwrap()
         .try_collect()
@@ -98,7 +98,7 @@ async fn reports_why_a_request_failed() {
             .mount(&server)
             .await;
         let client = AniListClient::with_endpoint("token", &server.uri()).unwrap();
-        let Err(error) = AniListLibrary::new(client).list_items().await else {
+        let Err(error) = AniListLibrary::new(client).list_items("anime").await else {
             panic!("the request succeeded");
         };
         assert_eq!(error.code(), code);

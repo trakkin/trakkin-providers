@@ -4,9 +4,11 @@ use futures_util::{
     StreamExt, TryStreamExt,
     stream::{iter, try_unfold},
 };
-use trakkin_provider_sdk::{Item, ItemStream, LibraryProvider, Status, async_trait};
+use trakkin_provider_sdk::{Item, ItemStream, LibraryProvider, Source, Status, async_trait};
 
 use crate::client::{AniListClient, AniListError, Entry};
+
+const ANIME: &str = "anime";
 
 pub struct AniListLibrary {
     client: AniListClient,
@@ -34,7 +36,17 @@ impl From<AniListError> for Status {
 
 #[async_trait]
 impl LibraryProvider for AniListLibrary {
-    async fn list_items(&self) -> Result<ItemStream, Status> {
+    async fn list_sources(&self) -> Result<Vec<Source>, Status> {
+        Ok(vec![Source {
+            key: ANIME.to_owned(),
+            name: "Anime".to_owned(),
+        }])
+    }
+
+    async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
+        if source != ANIME {
+            return Err(Status::not_found("AniList has no such library"));
+        }
         let client = self.client.clone();
         let user_id = client.viewer_id().await?;
         let pages = try_unfold(Some(1), move |chunk| {
