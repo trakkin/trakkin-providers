@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.mise.local.toml
+.mise.local.lock
+mise.local.toml
+mise.local.lock
+
+*.log
+
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+
+target/
+*.rs.bk
+rustc-ice-*.txt
