@@ -80,6 +80,26 @@ async fn lists_every_entry_once() {
 }
 
 #[tokio::test]
+async fn completes_an_entry() {
+    let server = MockServer::start().await;
+    let library = library(&server).await;
+    Mock::given(body_partial_json(
+        json!({ "variables": { "mediaId": 1943 } }),
+    ))
+    .and(body_string_contains("SaveMediaListEntry"))
+    .respond_with(reply(
+        json!({ "SaveMediaListEntry": { "status": "COMPLETED" } }),
+    ))
+    .expect(1)
+    .mount(&server)
+    .await;
+
+    library.complete_item("anime", "1943").await.unwrap();
+    let error = library.complete_item("anime", "paprika").await.unwrap_err();
+    assert_eq!(error.code(), Code::NotFound);
+}
+
+#[tokio::test]
 async fn reports_why_a_request_failed() {
     for (response, code) in [
         (ResponseTemplate::new(401), Code::Unauthenticated),

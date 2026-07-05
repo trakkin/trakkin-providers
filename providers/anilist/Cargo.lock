@@ -1906,7 +1906,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=bcd5592802db653985f7aa75eac4c6c6f6e84855#bcd5592802db653985f7aa75eac4c6c6f6e84855"
+source = "git+https://github.com/trakkin/trakkin.git?rev=76c9800c8b90af2c83b1a153b5165ba901beaca5#76c9800c8b90af2c83b1a153b5165ba901beaca5"
 dependencies = [
  "prost",
  "protoc-bin-vendored",

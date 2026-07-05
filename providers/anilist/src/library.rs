@@ -44,9 +44,7 @@ impl LibraryProvider for AniListLibrary {
     }
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
-        if source != ANIME {
-            return Err(Status::not_found("AniList has no such library"));
-        }
+        require_anime(source)?;
         let client = self.client.clone();
         let user_id = client.viewer_id().await?;
         let pages = try_unfold(Some(1), move |chunk| {
@@ -63,6 +61,22 @@ impl LibraryProvider for AniListLibrary {
             .map_ok(|items| iter(items).map(Ok))
             .try_flatten()
             .boxed())
+    }
+
+    async fn complete_item(&self, source: &str, key: &str) -> Result<(), Status> {
+        require_anime(source)?;
+        let id = key
+            .parse()
+            .map_err(|_| Status::not_found("AniList has no such title"))?;
+        Ok(self.client.complete_entry(id).await?)
+    }
+}
+
+fn require_anime(source: &str) -> Result<(), Status> {
+    if source == ANIME {
+        Ok(())
+    } else {
+        Err(Status::not_found("AniList has no such library"))
     }
 }
 

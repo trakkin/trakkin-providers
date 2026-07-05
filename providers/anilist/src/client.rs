@@ -134,6 +134,16 @@ impl AniListClient {
         Ok((entries, data.collection.has_next_chunk))
     }
 
+    pub(crate) async fn complete_entry(&self, media_id: u32) -> Result<(), AniListError> {
+        let _: Value = self
+            .execute(
+                include_str!("queries/complete_entry.graphql"),
+                json!({ "mediaId": media_id }),
+            )
+            .await?;
+        Ok(())
+    }
+
     async fn execute<T: DeserializeOwned>(
         &self,
         query: &str,

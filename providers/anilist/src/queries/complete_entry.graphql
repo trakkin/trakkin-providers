@@ -1,0 +1,5 @@
+mutation CompleteEntry($mediaId: Int!) {
+  SaveMediaListEntry(mediaId: $mediaId, status: COMPLETED) {
+    status
+  }
+}
