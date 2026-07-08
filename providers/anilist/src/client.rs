@@ -8,6 +8,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 const ENDPOINT: &str = "https://graphql.anilist.co";
+const LOOKUP_SIZE: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AniListError {
@@ -77,6 +78,30 @@ struct List {
 }
 
 #[derive(Deserialize)]
+struct LookupData {
+    #[serde(rename = "Page")]
+    page: LookupPage,
+}
+
+#[derive(Deserialize)]
+struct LookupPage {
+    media: Vec<LookupMedia>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LookupMedia {
+    #[serde(flatten)]
+    media: Media,
+    media_list_entry: Option<LookupEntry>,
+}
+
+#[derive(Deserialize)]
+struct LookupEntry {
+    status: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Envelope {
     data: Option<Value>,
     #[serde(default)]
@@ -132,6 +157,23 @@ impl AniListClient {
             .flat_map(|list| list.entries)
             .collect();
         Ok((entries, data.collection.has_next_chunk))
+    }
+
+    pub(crate) async fn lookup(&self, ids: &[u32]) -> Result<Vec<Entry>, AniListError> {
+        let mut entries = Vec::new();
+        for ids in ids.chunks(LOOKUP_SIZE) {
+            let data: LookupData = self
+                .execute(
+                    include_str!("queries/lookup.graphql"),
+                    json!({ "ids": ids }),
+                )
+                .await?;
+            entries.extend(data.page.media.into_iter().map(|found| Entry {
+                status: found.media_list_entry.and_then(|entry| entry.status),
+                media: found.media,
+            }));
+        }
+        Ok(entries)
     }
 
     pub(crate) async fn complete_entry(&self, media_id: u32) -> Result<(), AniListError> {

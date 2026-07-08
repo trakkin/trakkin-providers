@@ -80,6 +80,36 @@ async fn lists_every_entry_once() {
 }
 
 #[tokio::test]
+async fn looks_up_titles_that_are_not_on_the_list() {
+    let server = MockServer::start().await;
+    let library = library(&server).await;
+    Mock::given(body_partial_json(
+        json!({ "variables": { "ids": [437, 1943] } }),
+    ))
+    .respond_with(reply(json!({ "Page": { "media": [
+        { "id": 437, "title": { "userPreferred": "Perfect Blue" }, "mediaListEntry": null },
+        { "id": 1943, "title": { "userPreferred": "Paprika" }, "mediaListEntry": { "status": "PLANNING" } },
+    ] } })))
+    .expect(1)
+    .mount(&server)
+    .await;
+
+    let references = [
+        "co.anilist://media/437",
+        "co.anilist://media/1943",
+        "com.imdb://title/tt0851578",
+    ]
+    .map(str::to_owned);
+    let items = library.lookup("anime", &references).await.unwrap();
+    let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["Perfect Blue", "Paprika"]);
+    assert!(items.iter().all(|item| !item.completed));
+
+    let items = library.lookup("anime", &references[2..]).await.unwrap();
+    assert!(items.is_empty());
+}
+
+#[tokio::test]
 async fn completes_an_entry() {
     let server = MockServer::start().await;
     let library = library(&server).await;

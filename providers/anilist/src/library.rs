@@ -9,6 +9,7 @@ use trakkin_provider_sdk::{Item, ItemStream, LibraryProvider, Source, Status, as
 use crate::client::{AniListClient, AniListError, Entry};
 
 const ANIME: &str = "anime";
+const REFERENCE_PREFIX: &str = "co.anilist://media/";
 
 pub struct AniListLibrary {
     client: AniListClient,
@@ -63,6 +64,15 @@ impl LibraryProvider for AniListLibrary {
             .boxed())
     }
 
+    async fn lookup(&self, source: &str, references: &[String]) -> Result<Vec<Item>, Status> {
+        require_anime(source)?;
+        let ids: Vec<u32> = references
+            .iter()
+            .filter_map(|reference| reference.strip_prefix(REFERENCE_PREFIX)?.parse().ok())
+            .collect();
+        Ok(items(self.client.lookup(&ids).await?).collect())
+    }
+
     async fn complete_item(&self, source: &str, key: &str) -> Result<(), Status> {
         require_anime(source)?;
         let id = key
@@ -89,7 +99,7 @@ fn items(entries: Vec<Entry>) -> impl Iterator<Item = Item> {
     entries.into_iter().map(|(id, entry)| Item {
         key: id.to_string(),
         title: entry.media.title.user_preferred,
-        references: vec![format!("co.anilist://media/{id}")],
+        references: vec![format!("{REFERENCE_PREFIX}{id}")],
         completed: matches!(entry.status.as_deref(), Some("COMPLETED" | "REPEATING")),
     })
 }

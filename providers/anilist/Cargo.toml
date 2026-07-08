@@ -16,7 +16,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 thiserror = "2.0.18"
 tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
-trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "76c9800c8b90af2c83b1a153b5165ba901beaca5" }
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "12a8dff5283faff08a23f1babf89d5efa0f54dd1" }
 
 [dev-dependencies]
 wiremock = "0.6.5"
