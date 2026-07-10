@@ -10,7 +10,7 @@ use url::Url;
 const PAGE_SIZE: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
-pub enum PlexError {
+pub(crate) enum PlexError {
     #[error("the Plex server URL is invalid: {0}")]
     InvalidUrl(#[from] url::ParseError),
     #[error("the Plex token contains invalid characters")]
@@ -24,7 +24,7 @@ pub enum PlexError {
 }
 
 #[derive(Clone)]
-pub struct PlexClient {
+pub(crate) struct PlexClient {
     client: Client,
     url: Url,
 }
@@ -74,7 +74,7 @@ struct Movies {
 }
 
 impl PlexClient {
-    pub fn new(url: &str, token: &str) -> Result<Self, PlexError> {
+    pub(crate) fn new(url: &str, token: &str) -> Result<Self, PlexError> {
         let mut token = HeaderValue::from_str(token)?;
         token.set_sensitive(true);
         let headers = HeaderMap::from_iter([

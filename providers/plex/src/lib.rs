@@ -1,5 +1,4 @@
+mod adapter;
 mod client;
-mod library;
 
-pub use client::{PlexClient, PlexError};
-pub use library::PlexLibrary;
+pub use adapter::PlexAdapter;

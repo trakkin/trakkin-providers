@@ -1,14 +1,37 @@
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
-use trakkin_provider_plex::{PlexClient, PlexLibrary};
-use trakkin_provider_sdk::{Code, Item, LibraryProvider};
+use trakkin_provider_plex::PlexAdapter;
+use trakkin_provider_sdk::{
+    Code, ConfigurationValue, Item, LibraryProvider, ProviderControl, Status,
+};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{header, path, query_param},
 };
 
-fn library(server: &MockServer) -> PlexLibrary {
-    PlexLibrary::new(PlexClient::new(&server.uri(), "token").unwrap())
+async fn open(server: &MockServer) -> Result<PlexAdapter, Status> {
+    let adapter = PlexAdapter::default();
+    let settings = [
+        ("server_url", server.uri()),
+        ("access_token", "token".to_owned()),
+    ];
+    let settings = settings.map(|(key, value)| ConfigurationValue {
+        key: key.to_owned(),
+        value,
+    });
+    adapter.open_connection(settings.into()).await?;
+    Ok(adapter)
+}
+
+async fn mount_sections(server: &MockServer) {
+    Mock::given(path("/library/sections"))
+        .and(header("x-plex-token", "token"))
+        .respond_with(reply(json!({ "Directory": [
+            { "key": "1", "title": "Films", "type": "movie" },
+            { "key": "2", "title": "Music", "type": "artist" },
+        ] })))
+        .mount(server)
+        .await;
 }
 
 fn reply(container: Value) -> ResponseTemplate {
@@ -18,16 +41,10 @@ fn reply(container: Value) -> ResponseTemplate {
 #[tokio::test]
 async fn offers_movie_libraries_as_sources() {
     let server = MockServer::start().await;
-    Mock::given(path("/library/sections"))
-        .and(header("x-plex-token", "token"))
-        .respond_with(reply(json!({ "Directory": [
-            { "key": "1", "title": "Films", "type": "movie" },
-            { "key": "2", "title": "Music", "type": "artist" },
-        ] })))
-        .mount(&server)
-        .await;
+    mount_sections(&server).await;
 
-    let sources = library(&server).list_sources().await.unwrap();
+    let adapter = open(&server).await.unwrap();
+    let sources = adapter.list_sources().await.unwrap();
     assert_eq!(sources.len(), 1);
     assert_eq!(
         (sources[0].key.as_str(), sources[0].name.as_str()),
@@ -38,6 +55,7 @@ async fn offers_movie_libraries_as_sources() {
 #[tokio::test]
 async fn lists_movies_across_pages() {
     let server = MockServer::start().await;
+    mount_sections(&server).await;
     for (start, movie) in [
         (
             "0",
@@ -54,7 +72,8 @@ async fn lists_movies_across_pages() {
             .await;
     }
 
-    let items: Vec<Item> = library(&server)
+    let adapter = open(&server).await.unwrap();
+    let items: Vec<Item> = adapter
         .list_items("1")
         .await
         .unwrap()
@@ -73,12 +92,12 @@ async fn lists_movies_across_pages() {
 }
 
 #[tokio::test]
-async fn reports_a_rejected_token() {
+async fn a_connection_needs_a_valid_token() {
     let server = MockServer::start().await;
     Mock::given(path("/library/sections"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
-    let error = library(&server).list_sources().await.unwrap_err();
+    let error = open(&server).await.err().unwrap();
     assert_eq!(error.code(), Code::Unauthenticated);
 }
