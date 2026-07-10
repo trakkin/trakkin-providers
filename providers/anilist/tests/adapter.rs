@@ -1,19 +1,28 @@
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
-use trakkin_provider_anilist::{AniListClient, AniListLibrary};
-use trakkin_provider_sdk::{Code, Item, LibraryProvider};
+use trakkin_provider_anilist::AniListAdapter;
+use trakkin_provider_sdk::{Code, ConfigurationValue, Item, LibraryProvider, ProviderControl};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{body_partial_json, body_string_contains, header},
 };
 
-async fn library(server: &MockServer) -> AniListLibrary {
+async fn adapter(server: &MockServer) -> AniListAdapter {
     Mock::given(body_string_contains("query Viewer"))
         .and(header("authorization", "Bearer token"))
         .respond_with(reply(json!({ "Viewer": { "id": 7 } })))
         .mount(server)
         .await;
-    AniListLibrary::new(AniListClient::with_endpoint("token", &server.uri()).unwrap())
+    let adapter = AniListAdapter::with_endpoint(server.uri());
+    adapter.open_connection(settings()).await.unwrap();
+    adapter
+}
+
+fn settings() -> Vec<ConfigurationValue> {
+    vec![ConfigurationValue {
+        key: "access_token".to_owned(),
+        value: "token".to_owned(),
+    }]
 }
 
 fn reply(data: Value) -> ResponseTemplate {
@@ -38,7 +47,7 @@ async fn mount_page(server: &MockServer, chunk: u32, more: bool, lists: Value) {
 #[tokio::test]
 async fn lists_every_entry_once() {
     let server = MockServer::start().await;
-    let library = library(&server).await;
+    let adapter = adapter(&server).await;
     mount_page(
         &server,
         1,
@@ -57,7 +66,7 @@ async fn lists_every_entry_once() {
     )
     .await;
 
-    let items: Vec<Item> = library
+    let items: Vec<Item> = adapter
         .list_items("anime")
         .await
         .unwrap()
@@ -82,7 +91,7 @@ async fn lists_every_entry_once() {
 #[tokio::test]
 async fn looks_up_titles_that_are_not_on_the_list() {
     let server = MockServer::start().await;
-    let library = library(&server).await;
+    let adapter = adapter(&server).await;
     Mock::given(body_partial_json(
         json!({ "variables": { "ids": [437, 1943] } }),
     ))
@@ -100,19 +109,19 @@ async fn looks_up_titles_that_are_not_on_the_list() {
         "com.imdb://title/tt0851578",
     ]
     .map(str::to_owned);
-    let items = library.lookup("anime", &references).await.unwrap();
+    let items = adapter.lookup("anime", &references).await.unwrap();
     let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
     assert_eq!(titles, ["Perfect Blue", "Paprika"]);
     assert!(items.iter().all(|item| !item.completed));
 
-    let items = library.lookup("anime", &references[2..]).await.unwrap();
+    let items = adapter.lookup("anime", &references[2..]).await.unwrap();
     assert!(items.is_empty());
 }
 
 #[tokio::test]
 async fn completes_an_entry() {
     let server = MockServer::start().await;
-    let library = library(&server).await;
+    let adapter = adapter(&server).await;
     Mock::given(body_partial_json(
         json!({ "variables": { "mediaId": 1943 } }),
     ))
@@ -124,13 +133,13 @@ async fn completes_an_entry() {
     .mount(&server)
     .await;
 
-    library.complete_item("anime", "1943").await.unwrap();
-    let error = library.complete_item("anime", "paprika").await.unwrap_err();
+    adapter.complete_item("anime", "1943").await.unwrap();
+    let error = adapter.complete_item("anime", "paprika").await.unwrap_err();
     assert_eq!(error.code(), Code::NotFound);
 }
 
 #[tokio::test]
-async fn reports_why_a_request_failed() {
+async fn reports_why_a_connection_did_not_open() {
     for (response, code) in [
         (ResponseTemplate::new(401), Code::Unauthenticated),
         (
@@ -147,10 +156,8 @@ async fn reports_why_a_request_failed() {
             .respond_with(response)
             .mount(&server)
             .await;
-        let client = AniListClient::with_endpoint("token", &server.uri()).unwrap();
-        let Err(error) = AniListLibrary::new(client).list_items("anime").await else {
-            panic!("the request succeeded");
-        };
+        let adapter = AniListAdapter::with_endpoint(server.uri());
+        let error = adapter.open_connection(settings()).await.unwrap_err();
         assert_eq!(error.code(), code);
     }
 }

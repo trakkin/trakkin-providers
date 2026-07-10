@@ -7,11 +7,11 @@ use reqwest::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-const ENDPOINT: &str = "https://graphql.anilist.co";
+pub(crate) const ENDPOINT: &str = "https://graphql.anilist.co";
 const LOOKUP_SIZE: usize = 50;
 
 #[derive(Debug, thiserror::Error)]
-pub enum AniListError {
+pub(crate) enum AniListError {
     #[error("the AniList token contains invalid characters")]
     InvalidToken(#[from] InvalidHeaderValue),
     #[error("AniList rejected the token")]
@@ -25,7 +25,7 @@ pub enum AniListError {
 }
 
 #[derive(Clone)]
-pub struct AniListClient {
+pub(crate) struct AniListClient {
     client: Client,
     endpoint: String,
 }
@@ -114,11 +114,7 @@ struct GraphqlError {
 }
 
 impl AniListClient {
-    pub fn new(token: &str) -> Result<Self, AniListError> {
-        Self::with_endpoint(token, ENDPOINT)
-    }
-
-    pub fn with_endpoint(token: &str, endpoint: &str) -> Result<Self, AniListError> {
+    pub(crate) fn new(token: &str, endpoint: &str) -> Result<Self, AniListError> {
         let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))?;
         authorization.set_sensitive(true);
         let client = Client::builder()

@@ -15,8 +15,8 @@ reqwest = { version = "0.13.4", default-features = false, features = ["json", "r
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 thiserror = "2.0.18"
-tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
-trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "12a8dff5283faff08a23f1babf89d5efa0f54dd1" }
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread", "sync"] }
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "c97df0903c0fa068ebe6a78f6c327d4eb5969c84" }
 
 [dev-dependencies]
 wiremock = "0.6.5"
