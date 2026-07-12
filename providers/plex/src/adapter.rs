@@ -1,11 +1,7 @@
-use futures_util::{
-    StreamExt, TryStreamExt,
-    stream::{iter, try_unfold},
-};
 use tokio::sync::RwLock;
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, Item, ItemStream, LibraryProvider, ProviderControl,
-    Source, Status, async_trait,
+    ConfigurationField, ConfigurationValue, Failure, FailureKind, Item, ItemPage, LibraryProvider,
+    ProviderControl, Source, async_trait,
 };
 
 use crate::client::{Movie, PlexClient, PlexError};
@@ -19,30 +15,36 @@ pub struct PlexAdapter {
 }
 
 impl PlexAdapter {
-    async fn client(&self) -> Result<PlexClient, Status> {
+    async fn client(&self) -> Result<PlexClient, Failure> {
         self.client
             .read()
             .await
             .clone()
-            .ok_or_else(|| Status::failed_precondition("the Plex connection is not open"))
+            .ok_or_else(|| Failure::invalid("the Plex connection is not open"))
     }
 }
 
-impl From<PlexError> for Status {
+impl From<PlexError> for Failure {
     fn from(error: PlexError) -> Self {
         let message = error.to_string();
         match error {
-            PlexError::InvalidUrl(_) => Self::invalid_argument(message),
-            PlexError::InvalidToken(_) | PlexError::Unauthorized => Self::unauthenticated(message),
-            PlexError::NotFound => Self::not_found(message),
-            PlexError::Transport(_) => Self::unavailable(message),
+            PlexError::InvalidUrl(_) => {
+                Self::invalid(message.clone()).with_field_problem(SERVER_URL, "invalid", message)
+            }
+            PlexError::InvalidToken(_) | PlexError::Unauthorized => Self::new(
+                FailureKind::Authentication,
+                message.clone(),
+            )
+            .with_field_problem(ACCESS_TOKEN, "rejected", message),
+            PlexError::NotFound => Self::invalid(message),
+            PlexError::Transport(_) => Self::new(FailureKind::Unavailable, message),
         }
     }
 }
 
 #[async_trait]
 impl ProviderControl for PlexAdapter {
-    async fn describe_connection(&self) -> Result<Vec<ConfigurationField>, Status> {
+    async fn describe_connection(&self) -> Result<Vec<ConfigurationField>, Failure> {
         Ok(vec![
             ConfigurationField {
                 key: SERVER_URL.to_owned(),
@@ -61,53 +63,47 @@ impl ProviderControl for PlexAdapter {
         ])
     }
 
-    async fn open_connection(&self, settings: Vec<ConfigurationValue>) -> Result<(), Status> {
+    async fn open_connection(&self, settings: Vec<ConfigurationValue>) -> Result<(), Failure> {
         let setting = |key| {
             settings
                 .iter()
                 .find(|setting| setting.key == key)
                 .map(|setting| setting.value.as_str())
-                .ok_or_else(|| Status::invalid_argument("a server URL and a token are required"))
+                .ok_or_else(|| Failure::invalid("a server URL and a token are required"))
         };
         let client = PlexClient::new(setting(SERVER_URL)?, setting(ACCESS_TOKEN)?)?;
         client.sections().await?;
         *self.client.write().await = Some(client);
         Ok(())
     }
-}
 
-#[async_trait]
-impl LibraryProvider for PlexAdapter {
-    async fn list_sources(&self) -> Result<Vec<Source>, Status> {
+    async fn discover_sources(&self) -> Result<Vec<Source>, Failure> {
         let sections = self.client().await?.sections().await?;
         Ok(sections
             .into_iter()
             .filter(|section| section.media_type == "movie")
             .map(|section| Source {
                 key: section.key,
-                name: section.title,
+                display_name: section.title,
             })
             .collect())
     }
+}
 
-    async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
-        let client = self.client().await?;
-        let section = source.to_owned();
-        let pages = try_unfold(Some(0), move |start| {
-            let client = client.clone();
-            let section = section.clone();
-            async move {
-                let Some(start) = start else {
-                    return Ok::<_, Status>(None);
-                };
-                let (movies, next) = client.movies(&section, start).await?;
-                Ok(Some((movies.into_iter().map(item), next)))
-            }
-        });
-        Ok(pages
-            .map_ok(|items| iter(items).map(Ok))
-            .try_flatten()
-            .boxed())
+#[async_trait]
+impl LibraryProvider for PlexAdapter {
+    async fn list_items(&self, source: &str, cursor: Option<String>) -> Result<ItemPage, Failure> {
+        let start = match cursor {
+            None => 0,
+            Some(cursor) => cursor
+                .parse()
+                .map_err(|_| Failure::invalid("the cursor is not a Plex offset"))?,
+        };
+        let (movies, next) = self.client().await?.movies(source, start).await?;
+        Ok(ItemPage {
+            items: movies.into_iter().map(item).collect(),
+            cursor: next.map(|next| next.to_string()),
+        })
     }
 }
 

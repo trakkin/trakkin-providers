@@ -1,15 +1,14 @@
-use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
-    Code, ConfigurationValue, Item, LibraryProvider, ProviderControl, Status,
+    ConfigurationValue, Failure, FailureKind, LibraryProvider, ProviderControl,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{header, path, query_param},
 };
 
-async fn open(server: &MockServer) -> Result<PlexAdapter, Status> {
+async fn open(server: &MockServer) -> Result<PlexAdapter, Failure> {
     let adapter = PlexAdapter::default();
     let settings = [
         ("server_url", server.uri()),
@@ -44,10 +43,10 @@ async fn offers_movie_libraries_as_sources() {
     mount_sections(&server).await;
 
     let adapter = open(&server).await.unwrap();
-    let sources = adapter.list_sources().await.unwrap();
+    let sources = adapter.discover_sources().await.unwrap();
     assert_eq!(sources.len(), 1);
     assert_eq!(
-        (sources[0].key.as_str(), sources[0].name.as_str()),
+        (sources[0].key.as_str(), sources[0].display_name.as_str()),
         ("1", "Films")
     );
 }
@@ -73,13 +72,10 @@ async fn lists_movies_across_pages() {
     }
 
     let adapter = open(&server).await.unwrap();
-    let items: Vec<Item> = adapter
-        .list_items("1")
-        .await
-        .unwrap()
-        .try_collect()
-        .await
-        .unwrap();
+    let first = adapter.list_items("1", None).await.unwrap();
+    let last = adapter.list_items("1", first.cursor).await.unwrap();
+    assert_eq!(last.cursor, None);
+    let items = [first.items, last.items].concat();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].title, "Paprika");
     assert_eq!(
@@ -99,5 +95,6 @@ async fn a_connection_needs_a_valid_token() {
         .mount(&server)
         .await;
     let error = open(&server).await.err().unwrap();
-    assert_eq!(error.code(), Code::Unauthenticated);
+    assert_eq!(error.kind, FailureKind::Authentication);
+    assert_eq!(error.field_problems[0].path, "access_token");
 }
