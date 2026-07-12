@@ -1893,7 +1893,6 @@ dependencies = [
 name = "trakkin-provider-anilist"
 version = "0.0.0"
 dependencies = [
- "futures-util",
  "reqwest",
  "serde",
  "serde_json",
@@ -1906,9 +1905,10 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=c97df0903c0fa068ebe6a78f6c327d4eb5969c84#c97df0903c0fa068ebe6a78f6c327d4eb5969c84"
+source = "git+https://github.com/trakkin/trakkin.git?rev=e40cdd57ac6ee2e5a13f0ed74081506073484a23#e40cdd57ac6ee2e5a13f0ed74081506073484a23"
 dependencies = [
  "prost",
+ "prost-types",
  "protoc-bin-vendored",
  "serde",
  "serde_json",

@@ -1,7 +1,8 @@
-use futures_util::TryStreamExt;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use trakkin_provider_anilist::AniListAdapter;
-use trakkin_provider_sdk::{Code, ConfigurationValue, Item, LibraryProvider, ProviderControl};
+use trakkin_provider_sdk::{ConfigurationValue, FailureKind, LibraryProvider, ProviderControl};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{body_partial_json, body_string_contains, header},
@@ -66,13 +67,10 @@ async fn lists_every_entry_once() {
     )
     .await;
 
-    let items: Vec<Item> = adapter
-        .list_items("anime")
-        .await
-        .unwrap()
-        .try_collect()
-        .await
-        .unwrap();
+    let first = adapter.list_items("anime", None).await.unwrap();
+    let last = adapter.list_items("anime", first.cursor).await.unwrap();
+    assert_eq!(last.cursor, None);
+    let items = [first.items, last.items].concat();
     let summary: Vec<_> = items
         .iter()
         .map(|item| (item.references[0].as_str(), item.completed))
@@ -135,20 +133,26 @@ async fn completes_an_entry() {
 
     adapter.complete_item("anime", "1943").await.unwrap();
     let error = adapter.complete_item("anime", "paprika").await.unwrap_err();
-    assert_eq!(error.code(), Code::NotFound);
+    assert_eq!(error.kind, FailureKind::InvalidInput);
 }
 
 #[tokio::test]
 async fn reports_why_a_connection_did_not_open() {
-    for (response, code) in [
-        (ResponseTemplate::new(401), Code::Unauthenticated),
+    for (response, kind, delay) in [
+        (
+            ResponseTemplate::new(401),
+            FailureKind::Authentication,
+            None,
+        ),
         (
             ResponseTemplate::new(429).insert_header("retry-after", "30"),
-            Code::ResourceExhausted,
+            FailureKind::RateLimited,
+            Some(Duration::from_secs(30)),
         ),
         (
             ResponseTemplate::new(200).set_body_json(json!({ "errors": [{ "message": "no" }] })),
-            Code::Internal,
+            FailureKind::InvalidData,
+            None,
         ),
     ] {
         let server = MockServer::start().await;
@@ -158,6 +162,6 @@ async fn reports_why_a_connection_did_not_open() {
             .await;
         let adapter = AniListAdapter::with_endpoint(server.uri());
         let error = adapter.open_connection(settings()).await.unwrap_err();
-        assert_eq!(error.code(), code);
+        assert_eq!((error.kind, error.retry.delay()), (kind, delay));
     }
 }
