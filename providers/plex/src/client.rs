@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use reqwest::{
-    Client, StatusCode,
+    Client, Response, StatusCode,
     header::{ACCEPT, HeaderMap, HeaderName, HeaderValue, InvalidHeaderValue},
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -131,11 +131,23 @@ impl PlexClient {
         Ok(page.metadata)
     }
 
+    pub(crate) async fn set_watched(&self, key: &str, watched: bool) -> Result<(), PlexError> {
+        let action = if watched { "scrobble" } else { "unscrobble" };
+        let query = [("identifier", "com.plexapp.plugins.library"), ("key", key)];
+        self.send(&format!(":/{action}"), &query).await?;
+        Ok(())
+    }
+
     async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, PlexError> {
+        let envelope: Envelope<T> = self.send(path, query).await?.json().await?;
+        Ok(envelope.media_container)
+    }
+
+    async fn send(&self, path: &str, query: &[(&str, &str)]) -> Result<Response, PlexError> {
         let response = self
             .client
             .get(self.url.join(path)?)
@@ -147,7 +159,6 @@ impl PlexClient {
             StatusCode::NOT_FOUND => return Err(PlexError::NotFound),
             _ => {}
         }
-        let envelope: Envelope<T> = response.error_for_status()?.json().await?;
-        Ok(envelope.media_container)
+        Ok(response.error_for_status()?)
     }
 }

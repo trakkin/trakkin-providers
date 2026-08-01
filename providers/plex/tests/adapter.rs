@@ -149,6 +149,33 @@ async fn lists_shows_with_their_seasons_and_episodes() {
 }
 
 #[tokio::test]
+async fn marks_a_film_as_watched() {
+    let server = MockServer::start().await;
+    mount_sections(&server).await;
+    Mock::given(path("/:/scrobble"))
+        .and(query_param("key", "10"))
+        .and(query_param("identifier", "com.plexapp.plugins.library"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let film = json!({ "ratingKey": "10", "type": "movie", "title": "Paprika", "viewCount": 1 });
+    Mock::given(path("/library/metadata/10"))
+        .respond_with(reply(json!({ "Metadata": [film] })))
+        .mount(&server)
+        .await;
+
+    let adapter = open(&server).await.unwrap();
+    let watched = vec![FieldValue::completed(true)];
+    let item = adapter.write("1", "10", watched).await.unwrap();
+    assert_eq!(item.state, Some(completed(true)));
+
+    let progress = vec![FieldValue::progress("episode", 1)];
+    let error = adapter.write("1", "10", progress).await.unwrap_err();
+    assert_eq!(error.kind, FailureKind::Unsupported);
+}
+
+#[tokio::test]
 async fn a_connection_needs_a_valid_token() {
     let server = MockServer::start().await;
     Mock::given(path("/library/sections"))

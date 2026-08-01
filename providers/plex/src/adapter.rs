@@ -4,6 +4,7 @@ use tokio::sync::RwLock;
 use trakkin_provider_sdk::{
     ConfigurationField, ConfigurationValue, ContentAddress, Failure, FailureKind, FieldValue, Item,
     ItemPage, LibraryProvider, ProviderControl, Source, State, async_trait,
+    library::{field, value},
 };
 
 use crate::client::{Metadata, PlexClient, PlexError};
@@ -128,6 +129,23 @@ impl LibraryProvider for PlexAdapter {
             items: items(&client, metadata).await?,
             cursor: next.map(|(media_type, start)| format!("{media_type}:{start}")),
         })
+    }
+
+    async fn write(&self, _: &str, key: &str, fields: Vec<FieldValue>) -> Result<Item, Failure> {
+        let client = self.client().await?;
+        for field in fields {
+            let kind = field.field.and_then(|field| field.kind);
+            let value = field.value.and_then(|value| value.kind);
+            match (kind, value) {
+                (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched))) => {
+                    client.set_watched(key, watched).await?;
+                }
+                _ => return Err(Failure::unsupported()),
+            }
+        }
+        let metadata = client.metadata(&[key]).await?;
+        let item = items(&client, metadata).await?.pop();
+        Ok(item.ok_or(PlexError::NotFound)?)
     }
 }
 
