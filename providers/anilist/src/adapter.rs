@@ -2,14 +2,16 @@ use std::{collections::BTreeMap, time::Duration};
 
 use tokio::sync::RwLock;
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, Failure, FailureKind, Item, ItemPage, LibraryProvider,
-    ProviderControl, Source, async_trait,
+    ConfigurationField, ConfigurationValue, ContentAddress, Extent, Failure, FailureKind,
+    FieldValue, Item, ItemPage, LibraryProvider, ProviderControl, Source, State, async_trait,
+    library::{field, value},
 };
 
 use crate::client::{AniListClient, AniListError, ENDPOINT, Entry};
 
 const ACCESS_TOKEN: &str = "access_token";
 const ANIME: &str = "anime";
+const EPISODE: &str = "episode";
 const REFERENCE_PREFIX: &str = "co.anilist://media/";
 
 pub struct AniListAdapter {
@@ -123,12 +125,39 @@ impl LibraryProvider for AniListAdapter {
         Ok(items(session.client.lookup(&ids).await?).collect())
     }
 
-    async fn complete_item(&self, source: &str, key: &str) -> Result<(), Failure> {
-        let session = self.session(source).await?;
-        let id = key
-            .parse()
-            .map_err(|_| Failure::invalid("AniList has no such title"))?;
-        Ok(session.client.complete_entry(id).await?)
+    async fn write(
+        &self,
+        source: &str,
+        key: &str,
+        fields: Vec<FieldValue>,
+    ) -> Result<Item, Failure> {
+        let Session { client, .. } = self.session(source).await?;
+        let missing = || Failure::invalid("AniList has no such title");
+        let id = key.parse().map_err(|_| missing())?;
+        let entry = client.lookup(&[id]).await?.pop().ok_or_else(missing)?;
+
+        let mut status = None;
+        let mut progress = None;
+        for field in fields {
+            let kind = field.field.and_then(|field| field.kind);
+            let value = field.value.and_then(|value| value.kind);
+            match (kind, value) {
+                (Some(field::Kind::Completed(())), Some(value::Kind::Flag(true))) => {
+                    status = Some("COMPLETED");
+                }
+                (Some(field::Kind::Progress(axis)), Some(value::Kind::Count(count)))
+                    if axis == EPISODE =>
+                {
+                    progress = Some(count);
+                }
+                _ => return Err(Failure::unsupported()),
+            }
+        }
+        // AniList keeps a title in the plans, or on hold, when only its progress changes.
+        if status.is_none() && !matches!(entry.status.as_deref(), Some("CURRENT" | "REPEATING")) {
+            status = Some("CURRENT");
+        }
+        Ok(item(client.save_entry(id, status, progress).await?))
     }
 }
 
@@ -138,10 +167,35 @@ fn items(entries: Vec<Entry>) -> impl Iterator<Item = Item> {
         .into_iter()
         .map(|entry| (entry.media.id, entry))
         .collect();
-    entries.into_iter().map(|(id, entry)| Item {
-        key: id.to_string(),
-        title: entry.media.title.user_preferred,
-        references: vec![format!("{REFERENCE_PREFIX}{id}")],
-        completed: matches!(entry.status.as_deref(), Some("COMPLETED" | "REPEATING")),
-    })
+    entries.into_values().map(item)
+}
+
+fn item(entry: Entry) -> Item {
+    let Entry {
+        status,
+        progress,
+        media,
+    } = entry;
+    let reference = format!("{REFERENCE_PREFIX}{}", media.id);
+    let completed = matches!(status.as_deref(), Some("COMPLETED" | "REPEATING"));
+    let extent = media.episodes.map(|count| Extent {
+        axis: EPISODE.to_owned(),
+        count,
+    });
+    Item {
+        key: media.id.to_string(),
+        title: media.title.user_preferred,
+        addresses: vec![
+            ContentAddress::reference(&reference),
+            ContentAddress::counter(reference, EPISODE),
+        ],
+        extents: extent.into_iter().collect(),
+        state: Some(State {
+            fields: vec![
+                FieldValue::completed(completed),
+                FieldValue::progress(EPISODE, progress),
+            ],
+        }),
+        ..Default::default()
+    }
 }

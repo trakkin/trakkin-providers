@@ -33,6 +33,8 @@ pub(crate) struct AniListClient {
 #[derive(Deserialize)]
 pub(crate) struct Entry {
     pub(crate) status: Option<String>,
+    #[serde(default)]
+    pub(crate) progress: u32,
     pub(crate) media: Media,
 }
 
@@ -40,6 +42,7 @@ pub(crate) struct Entry {
 pub(crate) struct Media {
     pub(crate) id: u32,
     pub(crate) title: Title,
+    pub(crate) episodes: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +102,13 @@ struct LookupMedia {
 #[derive(Deserialize)]
 struct LookupEntry {
     status: Option<String>,
+    progress: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct SaveData {
+    #[serde(rename = "SaveMediaListEntry")]
+    entry: Entry,
 }
 
 #[derive(Deserialize)]
@@ -164,22 +174,36 @@ impl AniListClient {
                     json!({ "ids": ids }),
                 )
                 .await?;
-            entries.extend(data.page.media.into_iter().map(|found| Entry {
-                status: found.media_list_entry.and_then(|entry| entry.status),
-                media: found.media,
+            entries.extend(data.page.media.into_iter().map(|found| {
+                let entry = found.media_list_entry.as_ref();
+                Entry {
+                    status: entry.and_then(|entry| entry.status.clone()),
+                    progress: entry.and_then(|entry| entry.progress).unwrap_or_default(),
+                    media: found.media,
+                }
             }));
         }
         Ok(entries)
     }
 
-    pub(crate) async fn complete_entry(&self, media_id: u32) -> Result<(), AniListError> {
-        let _: Value = self
-            .execute(
-                include_str!("queries/complete_entry.graphql"),
-                json!({ "mediaId": media_id }),
-            )
+    // Variables that are left out keep their value on AniList.
+    pub(crate) async fn save_entry(
+        &self,
+        media_id: u32,
+        status: Option<&str>,
+        progress: Option<u32>,
+    ) -> Result<Entry, AniListError> {
+        let mut variables = json!({ "mediaId": media_id });
+        if let Some(status) = status {
+            variables["status"] = status.into();
+        }
+        if let Some(progress) = progress {
+            variables["progress"] = progress.into();
+        }
+        let data: SaveData = self
+            .execute(include_str!("queries/save_entry.graphql"), variables)
             .await?;
-        Ok(())
+        Ok(data.entry)
     }
 
     async fn execute<T: DeserializeOwned>(

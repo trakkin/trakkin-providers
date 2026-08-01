@@ -2,9 +2,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use trakkin_provider_anilist::AniListAdapter;
-use trakkin_provider_sdk::{ConfigurationValue, FailureKind, LibraryProvider, ProviderControl};
+use trakkin_provider_sdk::{
+    ConfigurationValue, ContentAddress, FailureKind, FieldValue, Item, LibraryProvider,
+    ProviderControl,
+};
 use wiremock::{
-    Mock, MockServer, ResponseTemplate,
+    Mock, MockServer, Request, ResponseTemplate,
     matchers::{body_partial_json, body_string_contains, header},
 };
 
@@ -26,12 +29,27 @@ fn settings() -> Vec<ConfigurationValue> {
     }]
 }
 
+fn completed(item: &Item) -> bool {
+    item.state.as_ref().unwrap().fields[0] == FieldValue::completed(true)
+}
+
 fn reply(data: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
 }
 
 fn entry(id: u32, status: &str) -> Value {
-    json!({ "status": status, "media": { "id": id, "title": { "userPreferred": format!("Title {id}") } } })
+    json!({ "status": status, "progress": 2, "media": {
+        "id": id, "episodes": 12, "title": { "userPreferred": format!("Title {id}") },
+    } })
+}
+
+async fn mount_media(server: &MockServer, id: u32, status: &str) {
+    let mut media = entry(id, status)["media"].clone();
+    media["mediaListEntry"] = json!({ "status": status, "progress": 0 });
+    Mock::given(body_partial_json(json!({ "variables": { "ids": [id] } })))
+        .respond_with(reply(json!({ "Page": { "media": [media] } })))
+        .mount(server)
+        .await;
 }
 
 async fn mount_page(server: &MockServer, chunk: u32, more: bool, lists: Value) {
@@ -73,17 +91,24 @@ async fn lists_every_entry_once() {
     let items = [first.items, last.items].concat();
     let summary: Vec<_> = items
         .iter()
-        .map(|item| (item.references[0].as_str(), item.completed))
+        .map(|item| (item.title.as_str(), completed(item)))
         .collect();
     assert_eq!(
         summary,
+        [("Title 1", true), ("Title 2", false), ("Title 3", true)]
+    );
+    assert_eq!(
+        items[1].addresses,
         [
-            ("co.anilist://media/1", true),
-            ("co.anilist://media/2", false),
-            ("co.anilist://media/3", true),
+            ContentAddress::reference("co.anilist://media/2"),
+            ContentAddress::counter("co.anilist://media/2", "episode"),
         ]
     );
-    assert_eq!(items[0].title, "Title 1");
+    assert_eq!(items[1].extents[0].count, 12);
+    assert_eq!(
+        items[1].state.as_ref().unwrap().fields[1],
+        FieldValue::progress("episode", 2)
+    );
 }
 
 #[tokio::test]
@@ -110,30 +135,52 @@ async fn looks_up_titles_that_are_not_on_the_list() {
     let items = adapter.lookup("anime", &references).await.unwrap();
     let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
     assert_eq!(titles, ["Perfect Blue", "Paprika"]);
-    assert!(items.iter().all(|item| !item.completed));
+    assert!(items.iter().all(|item| !completed(item)));
 
     let items = adapter.lookup("anime", &references[2..]).await.unwrap();
     assert!(items.is_empty());
 }
 
 #[tokio::test]
-async fn completes_an_entry() {
+async fn progress_moves_a_planned_title_to_watching() {
     let server = MockServer::start().await;
     let adapter = adapter(&server).await;
-    Mock::given(body_partial_json(
-        json!({ "variables": { "mediaId": 1943 } }),
-    ))
-    .and(body_string_contains("SaveMediaListEntry"))
-    .respond_with(reply(
-        json!({ "SaveMediaListEntry": { "status": "COMPLETED" } }),
-    ))
-    .expect(1)
-    .mount(&server)
-    .await;
+    for (id, status) in [(1, "PLANNING"), (2, "CURRENT")] {
+        mount_media(&server, id, status).await;
+    }
+    for variables in [
+        json!({ "mediaId": 1, "progress": 3, "status": "CURRENT" }),
+        json!({ "mediaId": 2, "progress": 3 }),
+        json!({ "mediaId": 2, "progress": 12, "status": "COMPLETED" }),
+    ] {
+        let mut saved = entry(1, "CURRENT");
+        saved["progress"] = variables["progress"].clone();
+        Mock::given(body_string_contains("SaveMediaListEntry"))
+            .and(move |request: &Request| {
+                let body: Value = request.body_json().unwrap();
+                body["variables"] == variables
+            })
+            .respond_with(reply(json!({ "SaveMediaListEntry": saved })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
 
-    adapter.complete_item("anime", "1943").await.unwrap();
-    let error = adapter.complete_item("anime", "paprika").await.unwrap_err();
-    assert_eq!(error.kind, FailureKind::InvalidInput);
+    let progress = |count| FieldValue::progress("episode", count);
+    let item = adapter
+        .write("anime", "1", vec![progress(3)])
+        .await
+        .unwrap();
+    assert_eq!(item.state.unwrap().fields[1], progress(3));
+    adapter
+        .write("anime", "2", vec![progress(3)])
+        .await
+        .unwrap();
+    let completed = vec![progress(12), FieldValue::completed(true)];
+    adapter.write("anime", "2", completed).await.unwrap();
+
+    let error = adapter.write("anime", "paprika", Vec::new()).await;
+    assert_eq!(error.unwrap_err().kind, FailureKind::InvalidInput);
 }
 
 #[tokio::test]

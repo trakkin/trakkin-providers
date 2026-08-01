@@ -4,8 +4,10 @@ query LibraryPage($userId: Int!, $chunk: Int!) {
     lists {
       entries {
         status
+        progress
         media {
           id
+          episodes
           title {
             userPreferred
           }
