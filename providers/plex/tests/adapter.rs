@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
-    ConfigurationValue, Failure, FailureKind, LibraryProvider, ProviderControl,
+    ConfigurationValue, ContentAddress, Failure, FailureKind, FieldValue, Item, LibraryProvider,
+    ProviderControl, State,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -27,7 +28,8 @@ async fn mount_sections(server: &MockServer) {
         .and(header("x-plex-token", "token"))
         .respond_with(reply(json!({ "Directory": [
             { "key": "1", "title": "Films", "type": "movie" },
-            { "key": "2", "title": "Music", "type": "artist" },
+            { "key": "2", "title": "Shows", "type": "show" },
+            { "key": "3", "title": "Music", "type": "artist" },
         ] })))
         .mount(server)
         .await;
@@ -37,54 +39,113 @@ fn reply(container: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({ "MediaContainer": container }))
 }
 
+async fn mount_page(server: &MockServer, section: u32, media_type: &str, start: &str, page: Value) {
+    Mock::given(path(format!("/library/sections/{section}/all")))
+        .and(query_param("type", media_type))
+        .and(query_param("X-Plex-Container-Start", start))
+        .respond_with(reply(page))
+        .mount(server)
+        .await;
+}
+
+async fn list(adapter: &PlexAdapter, source: &str) -> Vec<Item> {
+    let mut items = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = adapter.list_items(source, cursor).await.unwrap();
+        items.extend(page.items);
+        cursor = page.cursor;
+        if cursor.is_none() {
+            return items;
+        }
+    }
+}
+
+fn completed(completed: bool) -> State {
+    State {
+        fields: vec![FieldValue::completed(completed)],
+    }
+}
+
 #[tokio::test]
-async fn offers_movie_libraries_as_sources() {
+async fn offers_film_and_show_libraries_as_sources() {
     let server = MockServer::start().await;
     mount_sections(&server).await;
 
     let adapter = open(&server).await.unwrap();
     let sources = adapter.discover_sources().await.unwrap();
-    assert_eq!(sources.len(), 1);
-    assert_eq!(
-        (sources[0].key.as_str(), sources[0].display_name.as_str()),
-        ("1", "Films")
-    );
+    let sources: Vec<_> = sources
+        .iter()
+        .map(|source| (source.key.as_str(), source.display_name.as_str()))
+        .collect();
+    assert_eq!(sources, [("1", "Films"), ("2", "Shows")]);
 }
 
 #[tokio::test]
-async fn lists_movies_across_pages() {
+async fn lists_films_across_pages() {
     let server = MockServer::start().await;
     mount_sections(&server).await;
-    for (start, movie) in [
-        (
-            "0",
-            json!({ "ratingKey": "10", "title": "Paprika", "viewCount": 2, "Guid": [
-                { "id": "imdb://tt0851578" }, { "id": "tmdb://4977" }, { "id": "local://10" },
-            ] }),
-        ),
-        ("1", json!({ "ratingKey": "11", "title": "Home video" })),
-    ] {
-        Mock::given(path("/library/sections/1/all"))
-            .and(query_param("X-Plex-Container-Start", start))
-            .respond_with(reply(json!({ "totalSize": 2, "Metadata": [movie] })))
-            .mount(&server)
-            .await;
+    let paprika = json!({ "ratingKey": "10", "type": "movie", "title": "Paprika", "viewCount": 2, "Guid": [
+        { "id": "imdb://tt0851578" }, { "id": "tmdb://4977" }, { "id": "local://10" },
+    ] });
+    let video = json!({ "ratingKey": "11", "type": "movie", "title": "Home video" });
+    for (start, movie) in [("0", paprika), ("1", video)] {
+        let page = json!({ "totalSize": 2, "Metadata": [movie] });
+        mount_page(&server, 1, "1", start, page).await;
     }
 
     let adapter = open(&server).await.unwrap();
-    let first = adapter.list_items("1", None).await.unwrap();
-    let last = adapter.list_items("1", first.cursor).await.unwrap();
-    assert_eq!(last.cursor, None);
-    let items = [first.items, last.items].concat();
+    let items = list(&adapter, "1").await;
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].title, "Paprika");
     assert_eq!(
-        items[0].references,
-        ["com.imdb://title/tt0851578", "org.themoviedb://movie/4977"]
+        items[0].addresses,
+        [
+            ContentAddress::reference("com.imdb://title/tt0851578"),
+            ContentAddress::reference("org.themoviedb://movie/4977")
+        ]
     );
-    assert!(items[0].completed);
-    assert!(items[1].references.is_empty());
-    assert!(!items[1].completed);
+    assert_eq!(items[0].state, Some(completed(true)));
+    assert!(items[1].addresses.is_empty());
+    assert_eq!(items[1].state, Some(completed(false)));
+}
+
+#[tokio::test]
+async fn lists_shows_with_their_seasons_and_episodes() {
+    let server = MockServer::start().await;
+    mount_sections(&server).await;
+    let show = json!({ "ratingKey": "20", "type": "show", "title": "Mononoke", "Guid": [{ "id": "tvdb://80644" }] });
+    let season = json!({ "ratingKey": "21", "parentRatingKey": "20", "type": "season", "title": "Season 1", "index": 1 });
+    let episode = json!({
+        "ratingKey": "22", "parentRatingKey": "21", "grandparentRatingKey": "20",
+        "type": "episode", "title": "Zashiki-warashi", "parentIndex": 1, "index": 1, "viewCount": 1,
+    });
+    for (media_type, metadata) in [("2", &show), ("3", &season), ("4", &episode)] {
+        let page = json!({ "totalSize": 1, "Metadata": [metadata] });
+        mount_page(&server, 2, media_type, "0", page).await;
+    }
+    Mock::given(path("/library/metadata/20"))
+        .respond_with(reply(json!({ "Metadata": [show] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let adapter = open(&server).await.unwrap();
+    let [show, season, episode] = list(&adapter, "2").await.try_into().unwrap();
+    assert_eq!(
+        show.addresses,
+        [ContentAddress::reference("com.thetvdb://series/80644")]
+    );
+    assert_eq!((show.state, season.state), (None, None));
+    assert_eq!(season.parent, Some(show.key));
+    assert_eq!(episode.parent, Some(season.key));
+    assert_eq!(
+        episode.addresses,
+        [ContentAddress::selection(
+            "com.thetvdb://series/80644 :: episode(season=1, episode=1)"
+        )]
+    );
+    assert_eq!(episode.state, Some(completed(true)));
 }
 
 #[tokio::test]

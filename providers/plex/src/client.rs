@@ -17,7 +17,7 @@ pub(crate) enum PlexError {
     InvalidToken(#[from] InvalidHeaderValue),
     #[error("Plex rejected the token")]
     Unauthorized,
-    #[error("Plex has no such library")]
+    #[error("Plex has no such library or item")]
     NotFound,
     #[error("Plex could not be reached: {0}")]
     Transport(#[from] reqwest::Error),
@@ -39,9 +39,15 @@ pub(crate) struct Section {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Movie {
+pub(crate) struct Metadata {
     pub(crate) rating_key: String,
+    pub(crate) parent_rating_key: Option<String>,
+    pub(crate) grandparent_rating_key: Option<String>,
+    #[serde(rename = "type")]
+    pub(crate) media_type: String,
     pub(crate) title: String,
+    pub(crate) index: Option<u32>,
+    pub(crate) parent_index: Option<u32>,
     #[serde(default)]
     pub(crate) view_count: u32,
     #[serde(rename = "Guid", default)]
@@ -67,10 +73,11 @@ struct Sections {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Movies {
+struct Page {
+    #[serde(default)]
     total_size: usize,
     #[serde(rename = "Metadata", default)]
-    metadata: Vec<Movie>,
+    metadata: Vec<Metadata>,
 }
 
 impl PlexClient {
@@ -96,16 +103,17 @@ impl PlexClient {
         Ok(sections.directories)
     }
 
-    pub(crate) async fn movies(
+    pub(crate) async fn page(
         &self,
         section: &str,
+        media_type: u8,
         start: usize,
-    ) -> Result<(Vec<Movie>, Option<usize>), PlexError> {
-        let page: Movies = self
+    ) -> Result<(Vec<Metadata>, Option<usize>), PlexError> {
+        let page: Page = self
             .get(
                 &format!("library/sections/{section}/all"),
                 &[
-                    ("type", "1"),
+                    ("type", &media_type.to_string()),
                     ("includeGuids", "1"),
                     ("X-Plex-Container-Start", &start.to_string()),
                     ("X-Plex-Container-Size", &PAGE_SIZE.to_string()),
@@ -115,6 +123,12 @@ impl PlexClient {
         let next = start + page.metadata.len();
         let more = !page.metadata.is_empty() && next < page.total_size;
         Ok((page.metadata, more.then_some(next)))
+    }
+
+    pub(crate) async fn metadata(&self, keys: &[&str]) -> Result<Vec<Metadata>, PlexError> {
+        let path = format!("library/metadata/{}", keys.join(","));
+        let page: Page = self.get(&path, &[("includeGuids", "1")]).await?;
+        Ok(page.metadata)
     }
 
     async fn get<T: DeserializeOwned>(
