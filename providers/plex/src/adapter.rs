@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::RwLock;
 use trakkin_provider_sdk::{
     ConfigurationField, ConfigurationValue, ContentAddress, Failure, FailureKind, FieldValue, Item,
-    ItemPage, LibraryProvider, ProviderControl, Source, State, async_trait,
+    ItemPage, LibraryProvider, ProviderControl, Source, State, Write, WriteResult, async_trait,
     library::{field, value},
 };
 
@@ -28,6 +28,12 @@ impl PlexAdapter {
             .await
             .clone()
             .ok_or_else(|| Failure::invalid("the Plex connection is not open"))
+    }
+
+    async fn item(&self, client: &PlexClient, key: &str) -> Result<Item, Failure> {
+        let metadata = client.metadata(&[key]).await?;
+        let item = items(client, metadata).await?.pop();
+        Ok(item.ok_or(PlexError::NotFound)?)
     }
 }
 
@@ -131,22 +137,32 @@ impl LibraryProvider for PlexAdapter {
         })
     }
 
-    async fn write(&self, _: &str, key: &str, fields: Vec<FieldValue>) -> Result<Item, Failure> {
+    async fn write(&self, _: &str, write: Write) -> Result<WriteResult, Failure> {
         let client = self.client().await?;
-        for field in fields {
+        let current = self.item(&client, &write.item).await?;
+        // Plex would count another view if the item was marked again.
+        if write.fields.iter().all(|value| has(&current, value)) {
+            return Ok(WriteResult::unchanged(current));
+        }
+        for field in write.fields {
             let kind = field.field.and_then(|field| field.kind);
             let value = field.value.and_then(|value| value.kind);
             match (kind, value) {
                 (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched))) => {
-                    client.set_watched(key, watched).await?;
+                    client.set_watched(&write.item, watched).await?;
                 }
                 _ => return Err(Failure::unsupported()),
             }
         }
-        let metadata = client.metadata(&[key]).await?;
-        let item = items(&client, metadata).await?.pop();
-        Ok(item.ok_or(PlexError::NotFound)?)
+        Ok(WriteResult::applied(self.item(&client, &write.item).await?))
     }
+}
+
+fn has(item: &Item, value: &FieldValue) -> bool {
+    let state = item.state.iter();
+    state
+        .flat_map(|state| &state.fields)
+        .any(|field| field == value)
 }
 
 // Plex only sends the external IDs of a show with the show itself, so episodes need another request.
@@ -199,6 +215,7 @@ fn item(metadata: &Metadata, show: &[String]) -> Item {
         addresses,
         state: watchable.then(|| State {
             fields: vec![FieldValue::completed(metadata.view_count > 0)],
+            revision: None,
         }),
         ..Default::default()
     }

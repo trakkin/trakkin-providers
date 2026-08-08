@@ -3,7 +3,8 @@ use std::{collections::BTreeMap, time::Duration};
 use tokio::sync::RwLock;
 use trakkin_provider_sdk::{
     ConfigurationField, ConfigurationValue, ContentAddress, Extent, Failure, FailureKind,
-    FieldValue, Item, ItemPage, LibraryProvider, ProviderControl, Source, State, async_trait,
+    FieldValue, Item, ItemPage, LibraryProvider, ProviderControl, Source, State, Write,
+    WriteResult, async_trait,
     library::{field, value},
 };
 
@@ -125,20 +126,19 @@ impl LibraryProvider for AniListAdapter {
         Ok(items(session.client.lookup(&ids).await?).collect())
     }
 
-    async fn write(
-        &self,
-        source: &str,
-        key: &str,
-        fields: Vec<FieldValue>,
-    ) -> Result<Item, Failure> {
+    async fn write(&self, source: &str, write: Write) -> Result<WriteResult, Failure> {
         let Session { client, .. } = self.session(source).await?;
         let missing = || Failure::invalid("AniList has no such title");
-        let id = key.parse().map_err(|_| missing())?;
+        let id = write.item.parse().map_err(|_| missing())?;
         let entry = client.lookup(&[id]).await?.pop().ok_or_else(missing)?;
+
+        if entry.revision() != write.expected_revision {
+            return Ok(WriteResult::conflicted(item(entry)));
+        }
 
         let mut status = None;
         let mut progress = None;
-        for field in fields {
+        for field in write.fields {
             let kind = field.field.and_then(|field| field.kind);
             let value = field.value.and_then(|value| value.kind);
             match (kind, value) {
@@ -157,7 +157,11 @@ impl LibraryProvider for AniListAdapter {
         if status.is_none() && !matches!(entry.status.as_deref(), Some("CURRENT" | "REPEATING")) {
             status = Some("CURRENT");
         }
-        Ok(item(client.save_entry(id, status, progress).await?))
+        Ok(match client.save_entry(id, status, progress).await {
+            Ok(entry) => WriteResult::applied(item(entry)),
+            Err(error @ AniListError::Transport(_)) => WriteResult::uncertain(error.into()),
+            Err(error) => WriteResult::rejected(error.into()),
+        })
     }
 }
 
@@ -171,10 +175,12 @@ fn items(entries: Vec<Entry>) -> impl Iterator<Item = Item> {
 }
 
 fn item(entry: Entry) -> Item {
+    let revision = entry.revision();
     let Entry {
         status,
         progress,
         media,
+        ..
     } = entry;
     let reference = format!("{REFERENCE_PREFIX}{}", media.id);
     let completed = matches!(status.as_deref(), Some("COMPLETED" | "REPEATING"));
@@ -195,6 +201,7 @@ fn item(entry: Entry) -> Item {
                 FieldValue::completed(completed),
                 FieldValue::progress(EPISODE, progress),
             ],
+            revision,
         }),
         ..Default::default()
     }

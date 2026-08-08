@@ -9,6 +9,7 @@ query Lookup($ids: [Int!]) {
       mediaListEntry {
         status
         progress
+        updatedAt
       }
     }
   }

@@ -5,6 +5,7 @@ query LibraryPage($userId: Int!, $chunk: Int!) {
       entries {
         status
         progress
+        updatedAt
         media {
           id
           episodes

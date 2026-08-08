@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     ConfigurationValue, ContentAddress, Failure, FailureKind, FieldValue, Item, LibraryProvider,
-    ProviderControl, State,
+    ProviderControl, State, Write, library::write_result::Outcome,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -64,6 +64,7 @@ async fn list(adapter: &PlexAdapter, source: &str) -> Vec<Item> {
 fn completed(completed: bool) -> State {
     State {
         fields: vec![FieldValue::completed(completed)],
+        revision: None,
     }
 }
 
@@ -159,19 +160,33 @@ async fn marks_a_film_as_watched() {
         .expect(1)
         .mount(&server)
         .await;
-    let film = json!({ "ratingKey": "10", "type": "movie", "title": "Paprika", "viewCount": 1 });
-    Mock::given(path("/library/metadata/10"))
-        .respond_with(reply(json!({ "Metadata": [film] })))
-        .mount(&server)
-        .await;
+    for (views, times) in [(0, 1), (1, 10)] {
+        let film =
+            json!({ "ratingKey": "10", "type": "movie", "title": "Paprika", "viewCount": views });
+        Mock::given(path("/library/metadata/10"))
+            .respond_with(reply(json!({ "Metadata": [film] })))
+            .up_to_n_times(times)
+            .mount(&server)
+            .await;
+    }
 
     let adapter = open(&server).await.unwrap();
-    let watched = vec![FieldValue::completed(true)];
-    let item = adapter.write("1", "10", watched).await.unwrap();
+    let write = |fields| Write {
+        item: "10".to_owned(),
+        fields,
+        expected_revision: None,
+    };
+    let watched = write(vec![FieldValue::completed(true)]);
+    let result = adapter.write("1", watched.clone()).await.unwrap();
+    let Some(Outcome::Applied(item)) = result.outcome else {
+        panic!("the film was not marked");
+    };
     assert_eq!(item.state, Some(completed(true)));
+    let result = adapter.write("1", watched).await.unwrap();
+    assert!(matches!(result.outcome, Some(Outcome::Unchanged(_))));
 
-    let progress = vec![FieldValue::progress("episode", 1)];
-    let error = adapter.write("1", "10", progress).await.unwrap_err();
+    let progress = write(vec![FieldValue::progress("episode", 1)]);
+    let error = adapter.write("1", progress).await.unwrap_err();
     assert_eq!(error.kind, FailureKind::Unsupported);
 }
 

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::{
     ConfigurationValue, ContentAddress, FailureKind, FieldValue, Item, LibraryProvider,
-    ProviderControl,
+    ProviderControl, Write, library::write_result::Outcome,
 };
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
@@ -45,7 +45,7 @@ fn entry(id: u32, status: &str) -> Value {
 
 async fn mount_media(server: &MockServer, id: u32, status: &str) {
     let mut media = entry(id, status)["media"].clone();
-    media["mediaListEntry"] = json!({ "status": status, "progress": 0 });
+    media["mediaListEntry"] = json!({ "status": status, "progress": 0, "updatedAt": 10 });
     Mock::given(body_partial_json(json!({ "variables": { "ids": [id] } })))
         .respond_with(reply(json!({ "Page": { "media": [media] } })))
         .mount(server)
@@ -167,20 +167,26 @@ async fn progress_moves_a_planned_title_to_watching() {
     }
 
     let progress = |count| FieldValue::progress("episode", count);
-    let item = adapter
-        .write("anime", "1", vec![progress(3)])
-        .await
-        .unwrap();
-    assert_eq!(item.state.unwrap().fields[1], progress(3));
-    adapter
-        .write("anime", "2", vec![progress(3)])
-        .await
-        .unwrap();
+    let write = |item: &str, fields, revision: &str| Write {
+        item: item.to_owned(),
+        fields,
+        expected_revision: Some(revision.to_owned()),
+    };
     let completed = vec![progress(12), FieldValue::completed(true)];
-    adapter.write("anime", "2", completed).await.unwrap();
+    for write in [
+        write("1", vec![progress(3)], "10"),
+        write("2", vec![progress(3)], "10"),
+        write("2", completed, "10"),
+    ] {
+        let result = adapter.write("anime", write).await.unwrap();
+        assert!(matches!(result.outcome, Some(Outcome::Applied(_))));
+    }
+    let outdated = write("2", vec![progress(3)], "9");
+    let result = adapter.write("anime", outdated).await.unwrap();
+    assert!(matches!(result.outcome, Some(Outcome::Conflicted(_))));
 
-    let error = adapter.write("anime", "paprika", Vec::new()).await;
-    assert_eq!(error.unwrap_err().kind, FailureKind::InvalidInput);
+    let error = adapter.write("anime", write("paprika", Vec::new(), "10"));
+    assert_eq!(error.await.unwrap_err().kind, FailureKind::InvalidInput);
 }
 
 #[tokio::test]

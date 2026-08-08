@@ -35,6 +35,8 @@ pub(crate) struct Entry {
     pub(crate) status: Option<String>,
     #[serde(default)]
     pub(crate) progress: u32,
+    #[serde(rename = "updatedAt")]
+    pub(crate) updated_at: Option<i64>,
     pub(crate) media: Media,
 }
 
@@ -100,9 +102,11 @@ struct LookupMedia {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LookupEntry {
     status: Option<String>,
     progress: Option<u32>,
+    updated_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +125,12 @@ struct Envelope {
 #[derive(Deserialize)]
 struct GraphqlError {
     message: String,
+}
+
+impl Entry {
+    pub(crate) fn revision(&self) -> Option<String> {
+        self.updated_at.map(|updated_at| updated_at.to_string())
+    }
 }
 
 impl AniListClient {
@@ -179,6 +189,7 @@ impl AniListClient {
                 Entry {
                     status: entry.and_then(|entry| entry.status.clone()),
                     progress: entry.and_then(|entry| entry.progress).unwrap_or_default(),
+                    updated_at: entry.and_then(|entry| entry.updated_at),
                     media: found.media,
                 }
             }));

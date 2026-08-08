@@ -14,7 +14,7 @@ reqwest = { version = "0.13.4", default-features = false, features = ["json", "q
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.18"
 tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread", "sync"] }
-trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "fcb338297828f6ab63cdd01b2169e53eaf698fed" }
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "ebf9236b6339024703bfda5597c1c622062c26a8" }
 url = "2.5.8"
 
 [dev-dependencies]

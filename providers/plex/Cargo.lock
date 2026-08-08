@@ -1925,7 +1925,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=fcb338297828f6ab63cdd01b2169e53eaf698fed#fcb338297828f6ab63cdd01b2169e53eaf698fed"
+source = "git+https://github.com/trakkin/trakkin.git?rev=ebf9236b6339024703bfda5597c1c622062c26a8#ebf9236b6339024703bfda5597c1c622062c26a8"
 dependencies = [
  "prost",
  "prost-types",
