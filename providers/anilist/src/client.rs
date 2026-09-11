@@ -1,11 +1,12 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use reqwest::{
     Client, StatusCode,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue, InvalidHeaderValue, RETRY_AFTER},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue, InvalidHeaderValue},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use trakkin_provider_sdk::http::retry_after_seconds;
 
 pub(crate) const ENDPOINT: &str = "https://graphql.anilist.co";
 const LOOKUP_SIZE: usize = 50;
@@ -231,7 +232,8 @@ impl AniListClient {
         match response.status() {
             StatusCode::UNAUTHORIZED => return Err(AniListError::Unauthorized),
             StatusCode::TOO_MANY_REQUESTS => {
-                return Err(AniListError::RateLimited(retry_after(response.headers())));
+                let delay = retry_after_seconds(response.headers(), SystemTime::now());
+                return Err(AniListError::RateLimited(delay.unwrap_or(60)));
             }
             _ => {}
         }
@@ -242,11 +244,4 @@ impl AniListClient {
         serde_json::from_value(envelope.data.unwrap_or_default())
             .map_err(|error| AniListError::Graphql(error.to_string()))
     }
-}
-
-fn retry_after(headers: &HeaderMap) -> u64 {
-    headers
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok()?.parse().ok())
-        .unwrap_or(60)
 }

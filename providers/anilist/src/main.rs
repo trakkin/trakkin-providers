@@ -5,5 +5,5 @@ use trakkin_provider_sdk::run_provider;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    run_provider(AniListAdapter::default()).await
+    run_provider(|_| Ok(AniListAdapter::default())).await
 }

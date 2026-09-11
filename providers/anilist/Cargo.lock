@@ -1923,11 +1923,13 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=ebf9236b6339024703bfda5597c1c622062c26a8#ebf9236b6339024703bfda5597c1c622062c26a8"
+source = "git+https://github.com/trakkin/trakkin.git?rev=5950d02c956f0e630f765fe52ce9c35fe63a88ea#5950d02c956f0e630f765fe52ce9c35fe63a88ea"
 dependencies = [
+ "httpdate",
  "prost",
  "prost-types",
  "protoc-bin-vendored",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror",

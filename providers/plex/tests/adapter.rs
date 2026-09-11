@@ -10,7 +10,7 @@ use wiremock::{
 };
 
 async fn open(server: &MockServer) -> Result<PlexAdapter, Failure> {
-    let adapter = PlexAdapter::default();
+    let adapter = PlexAdapter::new("fixture");
     let settings = [
         ("server_url", server.uri()),
         ("access_token", "token".to_owned()),

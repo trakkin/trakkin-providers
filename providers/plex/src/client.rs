@@ -7,6 +7,8 @@ use reqwest::{
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
+use crate::PRODUCT_NAME;
+
 const PAGE_SIZE: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
@@ -81,12 +83,24 @@ struct Page {
 }
 
 impl PlexClient {
-    pub(crate) fn new(url: &str, token: &str) -> Result<Self, PlexError> {
+    pub(crate) fn new(url: &str, token: &str, client_identifier: &str) -> Result<Self, PlexError> {
         let mut token = HeaderValue::from_str(token)?;
         token.set_sensitive(true);
         let headers = HeaderMap::from_iter([
             (ACCEPT, HeaderValue::from_static("application/json")),
             (HeaderName::from_static("x-plex-token"), token),
+            (
+                HeaderName::from_static("x-plex-client-identifier"),
+                HeaderValue::from_str(client_identifier)?,
+            ),
+            (
+                HeaderName::from_static("x-plex-product"),
+                HeaderValue::from_static(PRODUCT_NAME),
+            ),
+            (
+                HeaderName::from_static("x-plex-version"),
+                HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+            ),
         ]);
         let client = Client::builder()
             .default_headers(headers)

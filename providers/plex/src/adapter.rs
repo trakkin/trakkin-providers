@@ -16,12 +16,19 @@ const MOVIE: u8 = 1;
 const SHOW: u8 = 2;
 const EPISODE: u8 = 4;
 
-#[derive(Default)]
 pub struct PlexAdapter {
+    client_identifier: String,
     client: RwLock<Option<PlexClient>>,
 }
 
 impl PlexAdapter {
+    pub fn new(process_instance_id: &str) -> Self {
+        Self {
+            client_identifier: format!("trakkin-{process_instance_id}"),
+            client: RwLock::default(),
+        }
+    }
+
     async fn client(&self) -> Result<PlexClient, Failure> {
         self.client
             .read()
@@ -84,7 +91,11 @@ impl ProviderControl for PlexAdapter {
                 .map(|setting| setting.value.as_str())
                 .ok_or_else(|| Failure::invalid("a server URL and a token are required"))
         };
-        let client = PlexClient::new(setting(SERVER_URL)?, setting(ACCESS_TOKEN)?)?;
+        let client = PlexClient::new(
+            setting(SERVER_URL)?,
+            setting(ACCESS_TOKEN)?,
+            &self.client_identifier,
+        )?;
         client.sections().await?;
         *self.client.write().await = Some(client);
         Ok(())
