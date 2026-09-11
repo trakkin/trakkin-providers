@@ -6,6 +6,7 @@
 mise.local.toml
 mise.local.lock
 
+.cache/
 *.log
 
 node_modules/

@@ -12,7 +12,6 @@ npm.package_manager = "pnpm"
 CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
-"aqua:cargo-bins/cargo-binstall" = "1.20.1"
 "aqua:evilmartians/lefthook" = "2.1.9"
 "aqua:pnpm/pnpm" = "11.9.0"
 "cargo:cargo-edit" = "0.13.11"
@@ -36,13 +35,21 @@ run = { task = ":format:config", args = ["--check"] }
 description = "Check formatting across all projects"
 depends = [":check:config", "//...:check:format"]
 
+[tasks.clean]
+description = "Remove build output and generated files"
+depends = ["//...:clean"]
+
+[tasks.fix]
+description = "Apply lint fixes across the project"
+depends = ["//...:fix"]
+
 [tasks.format]
 description = "Format the project"
 depends = [":format:config", "//...:format"]
 
 [tasks."format:config"]
 description = "Format configuration files"
-run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,graphql}"'
+run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,code-workspace,graphql}"'
 
 [tasks.setup]
 description = "Install dependencies and Git hooks"
@@ -58,7 +65,7 @@ depends = ["//...:test"]
 
 [tasks.update]
 description = "Update project tools and dependencies"
-run = [{ task = ":update:tools" }, { task = "//providers/...:update" }]
+run = [{ task = ":update:tools" }, { tasks = ["//...:update"] }]
 
 [tasks."update:tools"]
 description = "Update mise-managed tools"
