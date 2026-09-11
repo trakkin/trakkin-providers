@@ -12,12 +12,12 @@ npm.package_manager = "pnpm"
 CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
-"aqua:evilmartians/lefthook" = "2.1.9"
-"aqua:pnpm/pnpm" = "11.9.0"
-"cargo:cargo-edit" = "0.13.11"
-"core:node" = "26.4.0"
-"core:rust" = { version = "1.96.0", components = "rust-analyzer,rust-src,rustfmt,clippy" }
-"npm:oxfmt" = "0.56.0"
+"aqua:evilmartians/lefthook" = "2.1.12"
+"aqua:pnpm/pnpm" = "11.24.0"
+"cargo:cargo-edit" = "0.13.13"
+"core:node" = "26.8.1"
+"core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"npm:oxfmt" = "0.67.0"
 
 [tasks.build]
 description = "Build the providers"
