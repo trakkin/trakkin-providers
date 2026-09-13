@@ -1,34 +1,44 @@
-use std::time::{Duration, SystemTime};
+use std::{
+    net::IpAddr,
+    time::{Duration, SystemTime},
+};
 
 use reqwest::{
-    Client, StatusCode,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue, InvalidHeaderValue},
+    Client, StatusCode, Url,
+    header::{AUTHORIZATION, HeaderValue},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use trakkin_provider_sdk::http::retry_after_seconds;
 
 pub(crate) const ENDPOINT: &str = "https://graphql.anilist.co";
 const LOOKUP_SIZE: usize = 50;
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum AniListError {
-    #[error("the AniList token contains invalid characters")]
-    InvalidToken(#[from] InvalidHeaderValue),
-    #[error("AniList rejected the token")]
-    Unauthorized,
-    #[error("AniList allows another request in {0} seconds")]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum AniListError {
+    #[error("invalid AniList endpoint or access token")]
+    Configuration,
+    #[error("AniList authentication was rejected")]
+    Authentication,
+    #[error("AniList request is forbidden")]
+    Permission,
+    #[error("AniList rate limit requires waiting {0} seconds")]
     RateLimited(u64),
-    #[error("AniList returned an error: {0}")]
-    Graphql(String),
-    #[error("AniList could not be reached: {0}")]
-    Transport(#[from] reqwest::Error),
+    #[error("AniList returned HTTP status {0}")]
+    Http(u16),
+    #[error("AniList returned a GraphQL operation error")]
+    Graphql,
+    #[error("AniList response was incomplete or invalid")]
+    InvalidResponse,
+    #[error("AniList transport failed")]
+    Transport,
 }
 
 #[derive(Clone)]
-pub(crate) struct AniListClient {
+pub struct AniListClient {
     client: Client,
-    endpoint: String,
+    endpoint: Url,
+    authorization: HeaderValue,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +67,7 @@ pub(crate) struct Title {
 #[derive(Deserialize)]
 struct ViewerData {
     #[serde(rename = "Viewer")]
-    viewer: Viewer,
+    viewer: Option<Viewer>,
 }
 
 #[derive(Deserialize)]
@@ -116,16 +126,30 @@ struct SaveData {
     entry: Entry,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Operation<'a> {
+    operation_name: &'static str,
+    query: &'static str,
+    variables: &'a Value,
+}
+
 #[derive(Deserialize)]
-struct Envelope {
-    data: Option<Value>,
+struct Envelope<T> {
+    data: Option<T>,
     #[serde(default)]
     errors: Vec<GraphqlError>,
 }
 
 #[derive(Deserialize)]
 struct GraphqlError {
-    message: String,
+    status: Option<u16>,
+    extensions: Option<GraphqlExtensions>,
+}
+
+#[derive(Deserialize)]
+struct GraphqlExtensions {
+    status: Option<u16>,
 }
 
 impl Entry {
@@ -134,26 +158,70 @@ impl Entry {
     }
 }
 
+impl From<reqwest::Error> for AniListError {
+    fn from(_: reqwest::Error) -> Self {
+        Self::Transport
+    }
+}
+
 impl AniListClient {
-    pub(crate) fn new(token: &str, endpoint: &str) -> Result<Self, AniListError> {
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))?;
+    pub fn new(token: &str) -> Result<Self, AniListError> {
+        Self::with_endpoint(token, ENDPOINT)
+    }
+
+    pub fn with_endpoint(token: &str, endpoint: &str) -> Result<Self, AniListError> {
+        let endpoint = Url::parse(endpoint).map_err(|_| AniListError::Configuration)?;
+        let local = endpoint.host_str().is_some_and(|host| {
+            host == "localhost"
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<IpAddr>()
+                    .is_ok_and(|host| host.is_loopback())
+        });
+        let official = endpoint.scheme() == "https"
+            && endpoint.host_str() == Some("graphql.anilist.co")
+            && endpoint.port_or_known_default() == Some(443)
+            && endpoint.path() == "/";
+        if (!official && !(local && matches!(endpoint.scheme(), "http" | "https")))
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+            || token.is_empty()
+            || token.len() > 4096
+        {
+            return Err(AniListError::Configuration);
+        }
+        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| AniListError::Configuration)?;
         authorization.set_sensitive(true);
         let client = Client::builder()
-            .default_headers(HeaderMap::from_iter([(AUTHORIZATION, authorization)]))
-            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
             .user_agent(concat!("Trakkin-AniList/", env!("CARGO_PKG_VERSION")))
-            .build()?;
+            .build()
+            .map_err(|_| AniListError::Configuration)?;
         Ok(Self {
             client,
-            endpoint: endpoint.to_owned(),
+            endpoint,
+            authorization,
         })
     }
 
-    pub(crate) async fn viewer_id(&self) -> Result<u32, AniListError> {
-        let data: ViewerData = self
-            .execute(include_str!("queries/viewer.graphql"), json!({}))
+    pub async fn viewer_id(&self) -> Result<u32, AniListError> {
+        let response: ViewerData = self
+            .execute(
+                "ViewerIdentity",
+                include_str!("queries/viewer_identity.graphql"),
+                &json!({}),
+            )
             .await?;
-        Ok(data.viewer.id)
+        response
+            .viewer
+            .map(|viewer| viewer.id)
+            .filter(|id| *id > 0 && *id <= i32::MAX as u32)
+            .ok_or(AniListError::InvalidResponse)
     }
 
     pub(crate) async fn library_page(
@@ -163,8 +231,9 @@ impl AniListClient {
     ) -> Result<(Vec<Entry>, bool), AniListError> {
         let data: CollectionData = self
             .execute(
+                "LibraryPage",
                 include_str!("queries/library_page.graphql"),
-                json!({ "userId": user_id, "chunk": chunk }),
+                &json!({ "userId": user_id, "chunk": chunk }),
             )
             .await?;
         let entries = data
@@ -181,8 +250,9 @@ impl AniListClient {
         for ids in ids.chunks(LOOKUP_SIZE) {
             let data: LookupData = self
                 .execute(
+                    "Lookup",
                     include_str!("queries/lookup.graphql"),
-                    json!({ "ids": ids }),
+                    &json!({ "ids": ids }),
                 )
                 .await?;
             entries.extend(data.page.media.into_iter().map(|found| {
@@ -213,35 +283,72 @@ impl AniListClient {
             variables["progress"] = progress.into();
         }
         let data: SaveData = self
-            .execute(include_str!("queries/save_entry.graphql"), variables)
+            .execute(
+                "SaveEntry",
+                include_str!("queries/save_entry.graphql"),
+                &variables,
+            )
             .await?;
         Ok(data.entry)
     }
 
     async fn execute<T: DeserializeOwned>(
         &self,
-        query: &str,
-        variables: Value,
+        operation_name: &'static str,
+        query: &'static str,
+        variables: &Value,
     ) -> Result<T, AniListError> {
+        let payload = serde_json::to_vec(&Operation {
+            operation_name,
+            query,
+            variables,
+        })
+        .map_err(|_| AniListError::Configuration)?;
         let response = self
             .client
-            .post(&self.endpoint)
-            .json(&json!({ "query": query, "variables": variables }))
+            .post(self.endpoint.clone())
+            .header(AUTHORIZATION, self.authorization.clone())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(payload)
             .send()
             .await?;
-        match response.status() {
-            StatusCode::UNAUTHORIZED => return Err(AniListError::Unauthorized),
-            StatusCode::TOO_MANY_REQUESTS => {
-                let delay = retry_after_seconds(response.headers(), SystemTime::now());
-                return Err(AniListError::RateLimited(delay.unwrap_or(60)));
+        let status = response.status();
+        let retry_seconds =
+            retry_after_seconds(response.headers(), SystemTime::now()).unwrap_or(60);
+        if !status.is_success() {
+            return Err(match status {
+                StatusCode::UNAUTHORIZED => AniListError::Authentication,
+                StatusCode::FORBIDDEN => AniListError::Permission,
+                StatusCode::TOO_MANY_REQUESTS => AniListError::RateLimited(retry_seconds),
+                _ => AniListError::Http(status.as_u16()),
+            });
+        }
+        let bytes = response.bytes().await?;
+        let envelope: Envelope<T> =
+            serde_json::from_slice(&bytes).map_err(|_| AniListError::InvalidResponse)?;
+        if !envelope.errors.is_empty() {
+            if envelope.data.is_some() {
+                return Err(AniListError::Graphql);
             }
-            _ => {}
+            let status = envelope.errors.iter().filter_map(|error| {
+                error.status.or_else(|| {
+                    error
+                        .extensions
+                        .as_ref()
+                        .and_then(|extensions| extensions.status)
+                })
+            });
+            let mut error = AniListError::Graphql;
+            for status in status {
+                match status {
+                    401 => return Err(AniListError::Authentication),
+                    403 => error = AniListError::Permission,
+                    429 => return Err(AniListError::RateLimited(retry_seconds)),
+                    _ => {}
+                }
+            }
+            return Err(error);
         }
-        let envelope: Envelope = response.json().await?;
-        if let Some(error) = envelope.errors.into_iter().next() {
-            return Err(AniListError::Graphql(error.message));
-        }
-        serde_json::from_value(envelope.data.unwrap_or_default())
-            .map_err(|error| AniListError::Graphql(error.to_string()))
+        envelope.data.ok_or(AniListError::InvalidResponse)
     }
 }

@@ -6,13 +6,13 @@ use trakkin_provider_sdk::{
 };
 use wiremock::{
     Mock, MockBuilder, MockServer, Request, ResponseTemplate,
-    matchers::{body_partial_json, body_string_contains, header, method},
+    matchers::{body_partial_json, header, method},
 };
 
 fn graphql(operation: &str) -> MockBuilder {
     Mock::given(method("POST"))
         .and(header("authorization", "Bearer fixture"))
-        .and(body_string_contains(operation))
+        .and(body_partial_json(json!({"operationName": operation})))
 }
 
 fn reply(data: Value) -> ResponseTemplate {
@@ -34,7 +34,7 @@ fn entry(id: u32, status: &str) -> Value {
 }
 
 async fn open(server: &MockServer) -> AniListAdapter {
-    graphql("query Viewer")
+    graphql("ViewerIdentity")
         .respond_with(reply(json!({"Viewer":{"id":20}})))
         .expect(1)
         .mount(server)
@@ -54,7 +54,7 @@ async fn open(server: &MockServer) -> AniListAdapter {
 }
 
 async fn mount_page(server: &MockServer, chunk: u32, more: bool, lists: Value) {
-    graphql("query LibraryPage")
+    graphql("LibraryPage")
         .and(body_partial_json(
             json!({ "variables": { "userId": 20, "chunk": chunk } }),
         ))
@@ -117,7 +117,7 @@ async fn lists_every_entry_once() {
 async fn looks_up_titles_that_are_not_on_the_list() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;
-    graphql("query Lookup")
+    graphql("Lookup")
         .and(body_partial_json(json!({ "variables": { "ids": [437, 1943] } })))
         .respond_with(reply(json!({ "Page": { "media": [
             { "id": 437, "title": { "userPreferred": "Perfect Blue" }, "mediaListEntry": null },
@@ -152,7 +152,7 @@ async fn progress_moves_a_planned_title_to_watching() {
     for (id, status) in [(1, "PLANNING"), (2, "CURRENT")] {
         let mut media = entry(id, status)["media"].clone();
         media["mediaListEntry"] = json!({ "status": status, "progress": 0, "updatedAt": 10 });
-        graphql("query Lookup")
+        graphql("Lookup")
             .and(body_partial_json(json!({ "variables": { "ids": [id] } })))
             .respond_with(reply(json!({ "Page": { "media": [media] } })))
             .mount(&server)
@@ -165,7 +165,7 @@ async fn progress_moves_a_planned_title_to_watching() {
     ] {
         let mut saved = entry(1, "CURRENT");
         saved["progress"] = variables["progress"].clone();
-        graphql("mutation SaveEntry")
+        graphql("SaveEntry")
             .and(move |request: &Request| {
                 let body: Value = request.body_json().unwrap();
                 body["variables"] == variables

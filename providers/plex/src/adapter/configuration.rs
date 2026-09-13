@@ -4,9 +4,9 @@ use trakkin_provider_sdk::control::model::{
     ConfigurationField, ConfigurationValue, ConfigurationValueKind, FieldProblem, ScalarValue,
     SecretValue,
 };
-use url::Url;
 
 use super::PlexAdapter;
+use crate::client::PlexClient;
 
 #[derive(Clone, Debug)]
 pub(super) struct PlexSettings {
@@ -55,13 +55,13 @@ impl PlexSettings {
             }
             match setting.key.as_str() {
                 "server_url" => match text(&setting.value) {
-                    Some(value) if Url::parse(value).is_ok() => {
+                    Some(value) if PlexClient::new(value, None, "validation").is_ok() => {
                         server_url = Some(value.to_owned());
                     }
                     Some(_) => problems.push(field_problem(
                         "server_url",
                         "invalid_url",
-                        "Enter a valid Plex server URL.",
+                        "Enter an HTTP or HTTPS Plex server URL without credentials or a query.",
                     )),
                     None => problems.push(field_problem(
                         "server_url",

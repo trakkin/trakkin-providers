@@ -1,178 +1,186 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use reqwest::{
-    Client, Response, StatusCode,
-    header::{ACCEPT, HeaderMap, HeaderName, HeaderValue, InvalidHeaderValue},
-};
-use serde::{Deserialize, de::DeserializeOwned};
+use reqwest::{Method, StatusCode, redirect::Policy};
+use serde::de::DeserializeOwned;
+use trakkin_provider_sdk::http::retry_after_seconds;
 use url::Url;
 
-use crate::PRODUCT_NAME;
+use crate::{PRODUCT_NAME, model::MediaContainerEnvelope};
 
-const PAGE_SIZE: usize = 200;
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum PlexError {
-    #[error("the Plex server URL is invalid: {0}")]
-    InvalidUrl(#[from] url::ParseError),
-    #[error("the Plex token contains invalid characters")]
-    InvalidToken(#[from] InvalidHeaderValue),
-    #[error("Plex rejected the token")]
-    Unauthorized,
-    #[error("Plex has no such library or item")]
-    NotFound,
-    #[error("Plex could not be reached: {0}")]
-    Transport(#[from] reqwest::Error),
-}
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
-pub(crate) struct PlexClient {
-    client: Client,
-    url: Url,
+pub struct PlexClient {
+    http: reqwest::Client,
+    base_url: Url,
+    token: Option<String>,
+    client_identifier: String,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct Section {
-    pub(crate) key: String,
-    pub(crate) title: String,
-    #[serde(rename = "type")]
-    pub(crate) media_type: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Metadata {
-    pub(crate) rating_key: String,
-    pub(crate) parent_rating_key: Option<String>,
-    pub(crate) grandparent_rating_key: Option<String>,
-    #[serde(rename = "type")]
-    pub(crate) media_type: String,
-    pub(crate) title: String,
-    pub(crate) index: Option<u32>,
-    pub(crate) parent_index: Option<u32>,
-    #[serde(default)]
-    pub(crate) view_count: u32,
-    #[serde(rename = "Guid", default)]
-    pub(crate) guids: Vec<Guid>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Guid {
-    pub(crate) id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Envelope<T> {
-    media_container: T,
-}
-
-#[derive(Deserialize)]
-struct Sections {
-    #[serde(rename = "Directory", default)]
-    directories: Vec<Section>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Page {
-    #[serde(default)]
-    total_size: usize,
-    #[serde(rename = "Metadata", default)]
-    metadata: Vec<Metadata>,
+#[derive(Debug, thiserror::Error)]
+pub enum PlexError {
+    #[error("Plex rate limit requires waiting before another request")]
+    RateLimited(Option<u64>),
+    #[error("Plex server URL must be an HTTP(S) origin without credentials, query, or fragment")]
+    InvalidBaseUrl,
+    #[error("Plex returned a request path outside the configured server origin")]
+    InvalidPath,
+    #[error("Plex request failed")]
+    Transport(#[source] reqwest::Error),
+    #[error("Plex returned HTTP status {0}")]
+    Response(StatusCode),
+    #[error("Plex returned an invalid JSON response")]
+    Decode(#[source] serde_json::Error),
 }
 
 impl PlexClient {
-    pub(crate) fn new(url: &str, token: &str, client_identifier: &str) -> Result<Self, PlexError> {
-        let mut token = HeaderValue::from_str(token)?;
-        token.set_sensitive(true);
-        let headers = HeaderMap::from_iter([
-            (ACCEPT, HeaderValue::from_static("application/json")),
-            (HeaderName::from_static("x-plex-token"), token),
-            (
-                HeaderName::from_static("x-plex-client-identifier"),
-                HeaderValue::from_str(client_identifier)?,
-            ),
-            (
-                HeaderName::from_static("x-plex-product"),
-                HeaderValue::from_static(PRODUCT_NAME),
-            ),
-            (
-                HeaderName::from_static("x-plex-version"),
-                HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-            ),
-        ]);
-        let client = Client::builder()
-            .default_headers(headers)
-            .timeout(Duration::from_secs(30))
+    pub fn new(
+        base_url: &str,
+        token: Option<String>,
+        client_identifier: impl Into<String>,
+    ) -> Result<Self, PlexError> {
+        let base_url = normalize_base_url(base_url)?;
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(Policy::none())
             .build()?;
         Ok(Self {
-            client,
-            url: Url::parse(url)?,
+            http,
+            base_url,
+            token,
+            client_identifier: client_identifier.into(),
         })
     }
 
-    pub(crate) async fn sections(&self) -> Result<Vec<Section>, PlexError> {
-        let sections: Sections = self.get("library/sections", &[]).await?;
-        Ok(sections.directories)
+    pub fn base_url(&self) -> &Url {
+        &self.base_url
     }
 
-    pub(crate) async fn page(
-        &self,
-        section: &str,
-        media_type: u8,
-        start: usize,
-    ) -> Result<(Vec<Metadata>, Option<usize>), PlexError> {
-        let page: Page = self
-            .get(
-                &format!("library/sections/{section}/all"),
-                &[
-                    ("type", &media_type.to_string()),
-                    ("includeGuids", "1"),
-                    ("X-Plex-Container-Start", &start.to_string()),
-                    ("X-Plex-Container-Size", &PAGE_SIZE.to_string()),
-                ],
-            )
-            .await?;
-        let next = start + page.metadata.len();
-        let more = !page.metadata.is_empty() && next < page.total_size;
-        Ok((page.metadata, more.then_some(next)))
+    pub async fn get_container<T: DeserializeOwned>(&self, path: &str) -> Result<T, PlexError> {
+        self.get_container_with_query(path, &[]).await
     }
 
-    pub(crate) async fn metadata(&self, keys: &[&str]) -> Result<Vec<Metadata>, PlexError> {
-        let path = format!("library/metadata/{}", keys.join(","));
-        let page: Page = self.get(&path, &[("includeGuids", "1")]).await?;
-        Ok(page.metadata)
-    }
-
-    pub(crate) async fn set_watched(&self, key: &str, watched: bool) -> Result<(), PlexError> {
-        let action = if watched { "scrobble" } else { "unscrobble" };
-        let query = [("identifier", "com.plexapp.plugins.library"), ("key", key)];
-        self.send(&format!(":/{action}"), &query).await?;
-        Ok(())
-    }
-
-    async fn get<T: DeserializeOwned>(
+    pub async fn get_container_with_query<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, PlexError> {
-        let envelope: Envelope<T> = self.send(path, query).await?.json().await?;
+        let envelope: MediaContainerEnvelope<T> =
+            self.request_json(Method::GET, path, query).await?;
         Ok(envelope.media_container)
     }
 
-    async fn send(&self, path: &str, query: &[(&str, &str)]) -> Result<Response, PlexError> {
-        let response = self
-            .client
-            .get(self.url.join(path)?)
-            .query(query)
-            .send()
-            .await?;
-        match response.status() {
-            StatusCode::UNAUTHORIZED => return Err(PlexError::Unauthorized),
-            StatusCode::NOT_FOUND => return Err(PlexError::NotFound),
-            _ => {}
+    pub async fn request_json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, PlexError> {
+        let response = send(self.request(method, path)?.query(query)).await?;
+        decode_response(response).await
+    }
+
+    pub async fn send(&self, method: Method, path: &str) -> Result<(), PlexError> {
+        self.send_with_query(method, path, &[]).await
+    }
+
+    pub async fn send_with_query(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(), PlexError> {
+        send(self.request(method, path)?.query(query)).await?;
+        Ok(())
+    }
+
+    fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder, PlexError> {
+        let url = self
+            .base_url
+            .join(path.trim_start_matches('/'))
+            .map_err(|_| PlexError::InvalidPath)?;
+        if url.origin() != self.base_url.origin() {
+            return Err(PlexError::InvalidPath);
         }
-        Ok(response.error_for_status()?)
+        let mut request = self
+            .http
+            .request(method, url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header("X-Plex-Client-Identifier", &self.client_identifier)
+            .header("X-Plex-Product", PRODUCT_NAME)
+            .header("X-Plex-Version", env!("CARGO_PKG_VERSION"));
+        if let Some(token) = &self.token {
+            request = request.header("X-Plex-Token", token);
+        }
+        Ok(request)
+    }
+}
+
+impl From<reqwest::Error> for PlexError {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Transport(error.without_url())
+    }
+}
+
+impl PlexError {
+    pub fn status(&self) -> Option<StatusCode> {
+        match self {
+            Self::RateLimited(_) => Some(StatusCode::TOO_MANY_REQUESTS),
+            Self::Response(status) => Some(*status),
+            Self::Transport(_) | Self::InvalidBaseUrl | Self::InvalidPath | Self::Decode(_) => None,
+        }
+    }
+}
+
+async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, PlexError> {
+    let response = request.send().await?;
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        let delay = retry_after_seconds(response.headers(), SystemTime::now());
+        return Err(PlexError::RateLimited(delay));
+    }
+    if !response.status().is_success() {
+        return Err(PlexError::Response(response.status()));
+    }
+    Ok(response)
+}
+
+async fn decode_response<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, PlexError> {
+    serde_json::from_slice(&response.bytes().await?).map_err(PlexError::Decode)
+}
+
+pub fn normalize_base_url(value: &str) -> Result<Url, PlexError> {
+    let mut url = Url::parse(value).map_err(|_| PlexError::InvalidBaseUrl)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(PlexError::InvalidBaseUrl);
+    }
+    url.set_path(&format!("{}/", url.path().trim_end_matches('/')));
+    Ok(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PlexClient, PlexError};
+
+    #[test]
+    fn authenticated_requests_are_restricted_to_a_valid_http_origin() {
+        for origin in ["http://token@plex.local:32400", "file:///tmp/plex"] {
+            assert!(PlexClient::new(origin, Some("secret".into()), "test-client").is_err());
+        }
+        let client = PlexClient::new(
+            "http://plex.local:32400",
+            Some("secret".to_owned()),
+            "test-client",
+        )
+        .unwrap();
+        assert!(matches!(
+            client.request(reqwest::Method::GET, "https://example.com/image.jpg"),
+            Err(PlexError::InvalidPath)
+        ));
     }
 }

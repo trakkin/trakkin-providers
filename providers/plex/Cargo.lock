@@ -1281,6 +1281,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -1989,9 +1990,11 @@ version = "0.0.0"
 source = "git+https://github.com/trakkin/trakkin.git?rev=4e7fe571d2289d24abb2da327299c78e0f031019#4e7fe571d2289d24abb2da327299c78e0f031019"
 dependencies = [
  "hex",
+ "httpdate",
  "prost",
  "prost-types",
  "protoc-bin-vendored",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror",

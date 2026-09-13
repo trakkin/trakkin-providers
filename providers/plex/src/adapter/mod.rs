@@ -9,7 +9,11 @@ use trakkin_provider_sdk::control::{
     ControlResult, Failure, ProviderControl, async_trait, model::*,
 };
 
-use crate::{client::PlexClient, mapping};
+use crate::{
+    client::{PlexClient, PlexError},
+    mapping,
+    model::{LibrarySection, LibrarySections},
+};
 use configuration::PlexSettings;
 use errors::{open_connection_failure, operation_failure, plex_failure};
 
@@ -35,6 +39,11 @@ impl PlexAdapter {
                 "The Plex connection is not open.",
             )
         })
+    }
+
+    async fn sections(client: &PlexClient) -> Result<Vec<LibrarySection>, PlexError> {
+        let sections: LibrarySections = client.get_container("/library/sections").await?;
+        Ok(sections.directories)
     }
 }
 
@@ -67,12 +76,11 @@ impl ProviderControl for PlexAdapter {
             })?;
         let client = PlexClient::new(
             &settings.server_url,
-            &settings.token,
-            &self.client_identifier,
+            Some(settings.token),
+            self.client_identifier.as_ref(),
         )
         .map_err(|error| open_connection_failure(&error))?;
-        client
-            .sections()
+        Self::sections(&client)
             .await
             .map_err(|error| open_connection_failure(&error))?;
         *self.client.write().await = Some(client);
@@ -81,7 +89,7 @@ impl ProviderControl for PlexAdapter {
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
         let client = self.client().await?;
-        let sections = client.sections().await.map_err(|error| {
+        let sections = Self::sections(&client).await.map_err(|error| {
             plex_failure(
                 &error,
                 "source_discovery_failed",

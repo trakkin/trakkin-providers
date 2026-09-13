@@ -1,12 +1,17 @@
 use std::collections::BTreeSet;
 
+use reqwest::{Method, StatusCode};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{PlexAdapter, errors::native_failure};
 use crate::{
-    client::{Metadata, PlexClient, PlexError},
+    client::PlexClient,
     mapping,
+    model::{MediaItem, MetadataContainer},
 };
+
+const LIBRARY: &str = "com.plexapp.plugins.library";
+const PAGE_SIZE: usize = 200;
 
 const MOVIE: u8 = 1;
 const SHOW: u8 = 2;
@@ -20,7 +25,7 @@ impl LibraryProvider for PlexAdapter {
         let section = section_key(&source)?;
         let (media_type, start) = match &cursor {
             None => {
-                let sections = client.sections().await.map_err(native_failure)?;
+                let sections = Self::sections(&client).await.map_err(native_failure)?;
                 let section = sections.iter().find(|candidate| candidate.key == section);
                 match section.map(|section| section.media_type.as_str()) {
                     Some("movie") => (MOVIE, 0),
@@ -35,17 +40,28 @@ impl LibraryProvider for PlexAdapter {
                 })
                 .ok_or_else(|| Failure::invalid("invalid Plex cursor"))?,
         };
-        let (metadata, next) = client
-            .page(section, media_type, start)
+        let page: MetadataContainer = client
+            .get_container_with_query(
+                &format!("/library/sections/{section}/all"),
+                &[
+                    ("type", &media_type.to_string()),
+                    ("includeGuids", "1"),
+                    ("X-Plex-Container-Start", &start.to_string()),
+                    ("X-Plex-Container-Size", &PAGE_SIZE.to_string()),
+                ],
+            )
             .await
             .map_err(native_failure)?;
-        let next = match next {
-            Some(next) => Some((media_type, next)),
-            None if (SHOW..EPISODE).contains(&media_type) => Some((media_type + 1, 0)),
-            None => None,
+        let next = start + page.metadata.len();
+        let next = if !page.metadata.is_empty() && next < page.total_size {
+            Some((media_type, next))
+        } else {
+            (SHOW..EPISODE)
+                .contains(&media_type)
+                .then_some((media_type + 1, 0))
         };
         Ok(ItemPage {
-            items: items(&client, metadata).await?,
+            items: items(&client, page.metadata).await?,
             cursor: next.map(|(media_type, start)| format!("{media_type}:{start}")),
         })
     }
@@ -63,9 +79,10 @@ impl LibraryProvider for PlexAdapter {
         {
             return Ok(WriteResult::unchanged(current));
         }
+        let query = [("key", write.item.as_str()), ("identifier", LIBRARY)];
         for field in &write.fields {
             client
-                .set_watched(&write.item, watched(field)?)
+                .send_with_query(Method::GET, request(field)?, &query)
                 .await
                 .map_err(native_failure)?;
         }
@@ -82,15 +99,23 @@ fn section_key(source: &Key) -> Result<&str> {
 
 async fn get(client: &PlexClient, key: &str) -> Result<Item> {
     let missing = || Failure::invalid("Plex item no longer exists");
-    let metadata = client.metadata(&[key]).await.map_err(|error| match error {
-        PlexError::NotFound => missing(),
-        error => native_failure(error),
-    })?;
-    items(client, metadata).await?.pop().ok_or_else(missing)
+    let response: MetadataContainer = match client
+        .get_container_with_query(
+            &format!("/library/metadata/{key}"),
+            &[("includeGuids", "1")],
+        )
+        .await
+    {
+        Ok(value) => value,
+        Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => return Err(missing()),
+        Err(error) => return Err(native_failure(error)),
+    };
+    let item = items(client, response.metadata).await?.pop();
+    item.ok_or_else(missing)
 }
 
 // Plex only sends the external IDs of a show with the show itself, so episodes need another request.
-async fn items(client: &PlexClient, metadata: Vec<Metadata>) -> Result<Vec<Item>> {
+async fn items(client: &PlexClient, metadata: Vec<MediaItem>) -> Result<Vec<Item>> {
     let keys: BTreeSet<_> = metadata
         .iter()
         .filter_map(|item| item.grandparent_rating_key.as_deref())
@@ -98,10 +123,12 @@ async fn items(client: &PlexClient, metadata: Vec<Metadata>) -> Result<Vec<Item>
     let shows = if keys.is_empty() {
         Vec::new()
     } else {
-        client
-            .metadata(&Vec::from_iter(keys))
+        let path = format!("/library/metadata/{}", Vec::from_iter(keys).join(","));
+        let shows: MetadataContainer = client
+            .get_container_with_query(&path, &[("includeGuids", "1")])
             .await
-            .map_err(native_failure)?
+            .map_err(native_failure)?;
+        shows.metadata
     };
     let items = metadata.iter().map(|item| {
         let show = item
@@ -113,11 +140,15 @@ async fn items(client: &PlexClient, metadata: Vec<Metadata>) -> Result<Vec<Item>
     Ok(items.collect())
 }
 
-fn watched(field: &FieldValue) -> Result<bool> {
+fn request(field: &FieldValue) -> Result<&'static str> {
     let kind = field.field.as_ref().and_then(|field| field.kind.as_ref());
     let value = field.value.as_ref().and_then(|value| value.kind.as_ref());
     match (kind, value) {
-        (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched))) => Ok(*watched),
+        (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched))) => Ok(if *watched {
+            "/:/scrobble"
+        } else {
+            "/:/unscrobble"
+        }),
         _ => Err(Failure::unsupported()),
     }
 }

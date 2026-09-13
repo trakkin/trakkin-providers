@@ -16,12 +16,56 @@ fn configuration(key: &str, text: &str) -> ConfigurationValue {
 }
 
 #[tokio::test]
-async fn opening_the_server_reports_a_rejected_token() {
+async fn opening_the_server_distinguishes_rejected_credentials_from_denied_access() {
+    for (status, kind, code) in [
+        (
+            401,
+            FailureKind::Authentication,
+            "connection_authentication_failed",
+        ),
+        (
+            403,
+            FailureKind::Permission,
+            "connection_authorization_failed",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/library/sections"))
+            .and(header("x-plex-token", TOKEN))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"message": TOKEN})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let adapter = PlexAdapter::new("test-process");
+        let failure = adapter
+            .open_connection(ConnectionConfiguration {
+                settings: vec![configuration("server_url", &server.uri())],
+                secrets: vec![SecretValue {
+                    key: "token".to_owned(),
+                    value: TOKEN.as_bytes().to_vec(),
+                }],
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(failure.kind, kind, "HTTP {status}");
+        assert_eq!(failure.code, code, "HTTP {status}");
+        assert!(!failure.message.contains(TOKEN), "HTTP {status}");
+        server.verify().await;
+    }
+}
+
+#[tokio::test]
+async fn reports_a_malformed_response_when_opening_the_server() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/library/sections"))
         .and(header("x-plex-token", TOKEN))
-        .respond_with(ResponseTemplate::new(401))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "unexpected": true
+        })))
         .expect(1)
         .mount(&server)
         .await;
@@ -38,8 +82,12 @@ async fn opening_the_server_reports_a_rejected_token() {
         .await
         .unwrap_err();
 
-    assert_eq!(failure.kind, FailureKind::Authentication);
-    assert_eq!(failure.code, "connection_authentication_failed");
+    assert_eq!(failure.kind, FailureKind::InvalidData);
+    assert_eq!(failure.code, "connection_invalid_response");
+    assert_eq!(
+        failure.message,
+        "The Plex server returned an invalid response."
+    );
     server.verify().await;
 }
 
@@ -93,7 +141,7 @@ async fn mount_movie_section(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/library/sections"))
         .and(header("x-plex-token", TOKEN))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "MediaContainer": {
                 "Directory": [{
                     "key": "1",

@@ -83,8 +83,8 @@ impl LibraryProvider for AniListAdapter {
         }
         Ok(match client.save_entry(id, status, progress).await {
             Ok(entry) => WriteResult::applied(mapping::item(&entry)),
-            Err(error @ AniListError::Transport(_)) => {
-                WriteResult::uncertain(native_failure(error))
+            Err(AniListError::Transport) => {
+                WriteResult::uncertain(native_failure(AniListError::Transport))
             }
             Err(error) => WriteResult::rejected(native_failure(error)),
         })

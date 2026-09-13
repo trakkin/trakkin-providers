@@ -6,12 +6,13 @@ use crate::client::AniListError;
 
 pub(super) fn native_failure(error: AniListError) -> Failure {
     let (kind, code) = match error {
-        AniListError::InvalidToken(_) | AniListError::Unauthorized => {
-            (FailureKind::Authentication, "authentication_rejected")
-        }
+        AniListError::Authentication => (FailureKind::Authentication, "authentication_rejected"),
+        AniListError::Permission => (FailureKind::Permission, "permission_denied"),
         AniListError::RateLimited(_) => (FailureKind::RateLimited, "rate_limited"),
-        AniListError::Graphql(_) => (FailureKind::InvalidData, "invalid_anilist_response"),
-        AniListError::Transport(_) => (FailureKind::Unavailable, "transport_unavailable"),
+        AniListError::Transport => (FailureKind::Unavailable, "transport_unavailable"),
+        AniListError::Configuration => (FailureKind::InvalidInput, "invalid_configuration"),
+        AniListError::Http(500..=599) => (FailureKind::Unavailable, "anilist_unavailable"),
+        _ => (FailureKind::InvalidData, "invalid_anilist_response"),
     };
     let failure = Failure::coded(kind, code, error.to_string());
     match error {
@@ -37,10 +38,16 @@ mod tests {
     fn native_failures_keep_reason_and_retry_advice() {
         for (error, kind, code, retry) in [
             (
-                AniListError::Unauthorized,
-                FailureKind::Authentication,
-                "authentication_rejected",
+                AniListError::Configuration,
+                FailureKind::InvalidInput,
+                "invalid_configuration",
                 FailureRetryAdvice::NotRetryable,
+            ),
+            (
+                AniListError::Http(503),
+                FailureKind::Unavailable,
+                "anilist_unavailable",
+                FailureRetryAdvice::Retryable,
             ),
             (
                 AniListError::RateLimited(7),

@@ -3,7 +3,7 @@ use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::control::{ProviderControl, model::*};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{body_string_contains, method},
+    matchers::{body_partial_json, method},
 };
 
 fn token_configuration() -> ConnectionConfiguration {
@@ -20,7 +20,7 @@ fn token_configuration() -> ConnectionConfiguration {
 async fn access_token_opens_the_connection_and_discovers_sources() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(body_string_contains("query Viewer"))
+        .and(body_partial_json(json!({"operationName":"ViewerIdentity"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"data":{"Viewer":{"id":20}}})),
         )

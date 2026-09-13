@@ -71,7 +71,7 @@ impl ProviderControl for AniListAdapter {
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>> {
         let valid = configured_token(&configuration)
-            .is_some_and(|token| AniListClient::new(&token, &self.endpoint).is_ok());
+            .is_some_and(|token| AniListClient::with_endpoint(&token, &self.endpoint).is_ok());
         Ok(if valid {
             Vec::new()
         } else {
@@ -99,7 +99,8 @@ impl ProviderControl for AniListAdapter {
             )
         };
         let token = token.as_str();
-        let client = AniListClient::new(token, &self.endpoint).map_err(|_| invalid_token())?;
+        let client =
+            AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| invalid_token())?;
         let user_id = client.viewer_id().await.map_err(native_failure)?;
         *self.session.write().await = Some(Session { client, user_id });
         Ok(())

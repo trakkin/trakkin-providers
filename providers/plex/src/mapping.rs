@@ -3,7 +3,7 @@ use trakkin_provider_sdk::{
     library::{self, ContentAddress, FieldValue},
 };
 
-use crate::client::Metadata;
+use crate::model::MediaItem;
 
 pub const KEY_NAMESPACE: &str = "plex";
 
@@ -18,23 +18,25 @@ pub fn key(value: impl Into<String>) -> Key {
     }
 }
 
-pub(crate) fn item(item: &Metadata, show: Option<&Metadata>) -> library::Item {
+pub(crate) fn item(item: &MediaItem, show: Option<&MediaItem>) -> library::Item {
     let watchable = matches!(item.media_type.as_str(), "movie" | "episode");
     library::Item {
         key: item.rating_key.clone(),
         parent: item.parent_rating_key.clone(),
         title: item.title.clone(),
-        order: item.index.map(i64::from).into_iter().collect(),
+        order: item.index.into_iter().collect(),
         addresses: addresses(item, show),
         state: watchable.then(|| library::State {
-            fields: vec![FieldValue::completed(item.view_count > 0)],
+            fields: vec![FieldValue::completed(
+                item.view_count.is_some_and(|count| count > 0),
+            )],
             revision: None,
         }),
         ..Default::default()
     }
 }
 
-fn addresses(item: &Metadata, show: Option<&Metadata>) -> Vec<ContentAddress> {
+fn addresses(item: &MediaItem, show: Option<&MediaItem>) -> Vec<ContentAddress> {
     match (item.media_type.as_str(), item.parent_index, item.index) {
         ("episode", Some(season), Some(episode)) => show
             .into_iter()
@@ -47,7 +49,7 @@ fn addresses(item: &Metadata, show: Option<&Metadata>) -> Vec<ContentAddress> {
 }
 
 // TMDB and TVDB number films and shows separately.
-fn references(item: &Metadata) -> impl Iterator<Item = String> + '_ {
+fn references(item: &MediaItem) -> impl Iterator<Item = String> + '_ {
     let resources = match item.media_type.as_str() {
         "movie" => Some(("movie", "movie")),
         "show" => Some(("tv", "series")),
