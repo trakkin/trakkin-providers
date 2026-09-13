@@ -1,11 +1,12 @@
 use trakkin_provider_sdk::{
-    control::model::Key,
+    control::model::{Key, Term},
     library::{self, ContentAddress, FieldValue},
 };
 
 use crate::model::MediaItem;
 
 pub const KEY_NAMESPACE: &str = "plex";
+pub const MEDIA_NAMESPACE: &str = "dev.trakkin.media";
 
 pub const IMDB_REFERENCE_NAMESPACE: &str = "com.imdb";
 pub const TMDB_REFERENCE_NAMESPACE: &str = "org.themoviedb";
@@ -15,6 +16,28 @@ pub fn key(value: impl Into<String>) -> Key {
     Key {
         namespace: KEY_NAMESPACE.to_owned(),
         value: value.into(),
+    }
+}
+
+pub fn account_key(machine_identifier: &str) -> Key {
+    key(format!("account:{machine_identifier}"))
+}
+
+pub fn source_key(section_key: &str) -> Key {
+    key(format!("library:{section_key}"))
+}
+
+pub fn parse_source_key(value: &Key) -> Option<&str> {
+    if value.namespace != KEY_NAMESPACE {
+        return None;
+    }
+    value.value.strip_prefix("library:")
+}
+
+pub fn term(namespace: &str, name: impl Into<String>) -> Term {
+    Term {
+        namespace: namespace.to_owned(),
+        name: name.into(),
     }
 }
 

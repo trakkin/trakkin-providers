@@ -10,15 +10,21 @@ use wiremock::{
 };
 
 async fn open(server: &MockServer, section: serde_json::Value) -> PlexAdapter {
-    Mock::given(method("GET"))
-        .and(path("/library/sections"))
-        .and(header("x-plex-token", "fixture"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"MediaContainer":{"Directory":[section]}})),
-        )
-        .mount(server)
-        .await;
+    for (url, data) in [
+        (
+            "/",
+            json!({"machineIdentifier":"example","friendlyName":"Example"}),
+        ),
+        ("/library/sections/all", json!({"Directory":[section]})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(url))
+            .and(header("x-plex-token", "fixture"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"MediaContainer":data})))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
     let adapter = PlexAdapter::new("fixture");
     adapter
         .open_connection(ConnectionConfiguration {
@@ -61,7 +67,7 @@ async fn marks_a_film_as_watched() {
     }
 
     let adapter = open(&server, json!({"key":"1","title":"Films","type":"movie"})).await;
-    let source = Key::new("plex", "1");
+    let source = Key::new("plex", "library:1");
     let write = |fields| Write {
         item: "10".to_owned(),
         fields,
@@ -123,7 +129,7 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
         .mount(&server)
         .await;
     let adapter = open(&server, json!({"key":"1","title":"Shows","type":"show"})).await;
-    let source = Key::new("plex", "1");
+    let source = Key::new("plex", "library:1");
     let shows = adapter.list_items(source.clone(), None).await.unwrap();
     let seasons = adapter
         .list_items(source.clone(), shows.cursor)

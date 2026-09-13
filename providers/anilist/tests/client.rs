@@ -11,13 +11,16 @@ async fn authenticated_post_preserves_typed_data_and_never_interpolates_credenti
     Mock::given(method("POST"))
         .and(header("authorization", "Bearer synthetic-secret"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"data":{"Viewer":{"id":12}}})),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data":{"Viewer":{"id":12,"name":"Test"}}})),
         )
         .expect(1)
         .mount(&server)
         .await;
     let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
-    assert_eq!(client.viewer_id().await.unwrap(), 12);
+    let viewer = client.viewer().await.unwrap();
+    assert_eq!(viewer.id, 12);
+    assert_eq!(viewer.name, "Test");
     let requests = server.received_requests().await.unwrap();
     let body = requests[0].body_json::<serde_json::Value>().unwrap();
     assert_eq!(body["operationName"], "ViewerIdentity");
@@ -28,7 +31,7 @@ async fn authenticated_post_preserves_typed_data_and_never_interpolates_credenti
 async fn graphql_errors_and_null_data_never_become_partial_success_or_leak_payloads() {
     for (body, expected) in [
         (
-            json!({"data":{"Viewer":{"id":1}}, "errors":[{"message":"synthetic-secret"}]}),
+            json!({"data":{"Viewer":{"id":1,"name":"Test"}}, "errors":[{"message":"synthetic-secret"}]}),
             AniListError::Graphql,
         ),
         (json!({"data":null}), AniListError::InvalidResponse),
@@ -48,7 +51,7 @@ async fn graphql_errors_and_null_data_never_become_partial_success_or_leak_paylo
             .mount(&server)
             .await;
         let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
-        let result = client.viewer_id().await.unwrap_err();
+        let result = client.viewer().await.unwrap_err();
         assert_eq!(result, expected);
         assert!(!format!("{result:?} {result}").contains("synthetic-secret"));
     }
@@ -68,7 +71,7 @@ async fn redirects_fail_without_forwarding_authorization() {
         .mount(&server)
         .await;
     let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
-    assert_eq!(client.viewer_id().await, Err(AniListError::Http(307)));
+    assert_eq!(client.viewer().await, Err(AniListError::Http(307)));
     for endpoint in [
         "https://unrelated.example/graphql",
         "http://anilist.co",

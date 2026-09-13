@@ -20,7 +20,7 @@ fn reply(data: Value) -> ResponseTemplate {
 }
 
 fn source() -> Key {
-    Key::new("anilist", "anime")
+    Key::new("anilist", "anime:20")
 }
 
 fn completed(item: &Item) -> bool {
@@ -35,7 +35,7 @@ fn entry(id: u32, status: &str) -> Value {
 
 async fn open(server: &MockServer) -> AniListAdapter {
     graphql("ViewerIdentity")
-        .respond_with(reply(json!({"Viewer":{"id":20}})))
+        .respond_with(reply(json!({"Viewer":{"id":20,"name":"Owner"}})))
         .expect(1)
         .mount(server)
         .await;

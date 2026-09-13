@@ -16,6 +16,34 @@ fn configuration(key: &str, text: &str) -> ConfigurationValue {
 }
 
 #[tokio::test]
+async fn token_rotation_does_not_create_an_independent_server_scope() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"MediaContainer":{"machineIdentifier":"server-1","friendlyName":"Home"}}),
+        ))
+        .mount(&server)
+        .await;
+    let mut keys = vec![];
+    for token in [TOKEN, "replacement"] {
+        let adapter = PlexAdapter::new("fixture");
+        let opened = adapter
+            .open_connection(ConnectionConfiguration {
+                settings: vec![configuration("server_url", &server.uri())],
+                secrets: vec![SecretValue {
+                    key: "token".into(),
+                    value: token.as_bytes().to_vec(),
+                }],
+            })
+            .await
+            .unwrap();
+        keys.push(opened.accounts[0].key.clone());
+    }
+    assert_eq!(keys[0], keys[1]);
+}
+
+#[tokio::test]
 async fn opening_the_server_distinguishes_rejected_credentials_from_denied_access() {
     for (status, kind, code) in [
         (
@@ -31,7 +59,7 @@ async fn opening_the_server_distinguishes_rejected_credentials_from_denied_acces
     ] {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/library/sections"))
+            .and(path("/"))
             .and(header("x-plex-token", TOKEN))
             .respond_with(ResponseTemplate::new(status).set_body_json(json!({"message": TOKEN})))
             .expect(1)
@@ -58,10 +86,10 @@ async fn opening_the_server_distinguishes_rejected_credentials_from_denied_acces
 }
 
 #[tokio::test]
-async fn reports_a_malformed_response_when_opening_the_server() {
+async fn reports_malformed_server_information_when_opening_the_server() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/library/sections"))
+        .and(path("/"))
         .and(header("x-plex-token", TOKEN))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "unexpected": true
@@ -117,6 +145,18 @@ async fn reports_transport_failure_when_opening_the_server() {
 #[tokio::test]
 async fn token_opens_the_server_and_discovers_sources() {
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .and(header("x-plex-token", TOKEN))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "MediaContainer": {
+                "machineIdentifier": "server-1",
+                "friendlyName": "Home Plex"
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
     mount_movie_section(&server).await;
 
     let adapter = PlexAdapter::new("test-process");
@@ -139,18 +179,21 @@ async fn token_opens_the_server_and_discovers_sources() {
 
 async fn mount_movie_section(server: &MockServer) {
     Mock::given(method("GET"))
-        .and(path("/library/sections"))
+        .and(path("/library/sections/all"))
         .and(header("x-plex-token", TOKEN))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "MediaContainer": {
                 "Directory": [{
                     "key": "1",
+                    "uuid": "movies-1",
                     "title": "Movies",
-                    "type": "movie"
+                    "agent": "tv.plex.agents.movie",
+                    "type": "movie",
+                    "updatedAt": 200
                 }]
             }
         })))
-        .expect(2)
+        .expect(1)
         .mount(server)
         .await;
 }

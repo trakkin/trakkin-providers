@@ -7,17 +7,35 @@ pub struct MediaContainerEnvelope<T> {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub machine_identifier: String,
+    #[serde(default)]
+    pub friendly_name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LibrarySections {
     #[serde(rename = "Directory", default)]
     pub directories: Vec<LibrarySection>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LibrarySection {
     pub key: String,
+    #[serde(default)]
+    pub uuid: String,
     pub title: String,
     #[serde(rename = "type")]
     pub media_type: String,
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 #[derive(Clone, Debug, Deserialize)]

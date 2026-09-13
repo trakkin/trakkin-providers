@@ -3,9 +3,11 @@ use std::collections::BTreeSet;
 use reqwest::{Method, StatusCode};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
-use super::{PlexAdapter, errors::native_failure};
+use super::{
+    PlexAdapter, PlexConnection,
+    errors::{native_failure, source_failure},
+};
 use crate::{
-    client::PlexClient,
     mapping,
     model::{MediaItem, MetadataContainer},
 };
@@ -21,18 +23,13 @@ const EPISODE: u8 = 4;
 impl LibraryProvider for PlexAdapter {
     // Shows are listed first, then all seasons, then all episodes. The cursor holds the media type and an offset.
     async fn list_items(&self, source: Key, cursor: Option<String>) -> Result<ItemPage> {
-        let client = self.client().await?;
-        let section = section_key(&source)?;
+        let connection = self.connection().await?;
+        let section = Self::resolve_source_section(&connection, &source)
+            .await
+            .map_err(source_failure)?;
         let (media_type, start) = match &cursor {
-            None => {
-                let sections = Self::sections(&client).await.map_err(native_failure)?;
-                let section = sections.iter().find(|candidate| candidate.key == section);
-                match section.map(|section| section.media_type.as_str()) {
-                    Some("movie") => (MOVIE, 0),
-                    Some("show") => (SHOW, 0),
-                    _ => return Err(Failure::invalid("Plex library is no longer available")),
-                }
-            }
+            None if section.media_type == "movie" => (MOVIE, 0),
+            None => (SHOW, 0),
             Some(cursor) => cursor
                 .split_once(':')
                 .and_then(|(media_type, start)| {
@@ -40,9 +37,10 @@ impl LibraryProvider for PlexAdapter {
                 })
                 .ok_or_else(|| Failure::invalid("invalid Plex cursor"))?,
         };
-        let page: MetadataContainer = client
+        let page: MetadataContainer = connection
+            .client
             .get_container_with_query(
-                &format!("/library/sections/{section}/all"),
+                &format!("/library/sections/{}/all", section.key),
                 &[
                     ("type", &media_type.to_string()),
                     ("includeGuids", "1"),
@@ -61,15 +59,17 @@ impl LibraryProvider for PlexAdapter {
                 .then_some((media_type + 1, 0))
         };
         Ok(ItemPage {
-            items: items(&client, page.metadata).await?,
+            items: items(&connection, page.metadata).await?,
             cursor: next.map(|(media_type, start)| format!("{media_type}:{start}")),
         })
     }
 
     async fn write(&self, source: Key, write: Write) -> Result<WriteResult> {
-        section_key(&source)?;
-        let client = self.client().await?;
-        let current = get(&client, &write.item).await?;
+        let connection = self.connection().await?;
+        Self::resolve_source_section(&connection, &source)
+            .await
+            .map_err(source_failure)?;
+        let current = get(&connection, &write.item).await?;
         let state = current.state.as_ref().ok_or_else(Failure::unsupported)?;
         // Plex would count another view if the item was marked again.
         if write
@@ -81,25 +81,20 @@ impl LibraryProvider for PlexAdapter {
         }
         let query = [("key", write.item.as_str()), ("identifier", LIBRARY)];
         for field in &write.fields {
-            client
+            connection
+                .client
                 .send_with_query(Method::GET, request(field)?, &query)
                 .await
                 .map_err(native_failure)?;
         }
-        Ok(WriteResult::applied(get(&client, &write.item).await?))
+        Ok(WriteResult::applied(get(&connection, &write.item).await?))
     }
 }
 
-fn section_key(source: &Key) -> Result<&str> {
-    if source.namespace != mapping::KEY_NAMESPACE {
-        return Err(Failure::invalid("invalid Plex library key"));
-    }
-    Ok(&source.value)
-}
-
-async fn get(client: &PlexClient, key: &str) -> Result<Item> {
+async fn get(connection: &PlexConnection, key: &str) -> Result<Item> {
     let missing = || Failure::invalid("Plex item no longer exists");
-    let response: MetadataContainer = match client
+    let response: MetadataContainer = match connection
+        .client
         .get_container_with_query(
             &format!("/library/metadata/{key}"),
             &[("includeGuids", "1")],
@@ -110,12 +105,12 @@ async fn get(client: &PlexClient, key: &str) -> Result<Item> {
         Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => return Err(missing()),
         Err(error) => return Err(native_failure(error)),
     };
-    let item = items(client, response.metadata).await?.pop();
+    let item = items(connection, response.metadata).await?.pop();
     item.ok_or_else(missing)
 }
 
 // Plex only sends the external IDs of a show with the show itself, so episodes need another request.
-async fn items(client: &PlexClient, metadata: Vec<MediaItem>) -> Result<Vec<Item>> {
+async fn items(connection: &PlexConnection, metadata: Vec<MediaItem>) -> Result<Vec<Item>> {
     let keys: BTreeSet<_> = metadata
         .iter()
         .filter_map(|item| item.grandparent_rating_key.as_deref())
@@ -124,7 +119,8 @@ async fn items(client: &PlexClient, metadata: Vec<MediaItem>) -> Result<Vec<Item
         Vec::new()
     } else {
         let path = format!("/library/metadata/{}", Vec::from_iter(keys).join(","));
-        let shows: MetadataContainer = client
+        let shows: MetadataContainer = connection
+            .client
             .get_container_with_query(&path, &[("includeGuids", "1")])
             .await
             .map_err(native_failure)?;

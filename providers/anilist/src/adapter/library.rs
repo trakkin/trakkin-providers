@@ -1,6 +1,6 @@
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
-use super::{ANIME, AniListAdapter, Session, errors::native_failure};
+use super::{AniListAdapter, Session, errors::native_failure, library_key};
 use crate::{
     client::AniListError,
     mapping::{self, ANILIST, PROGRESS_AXIS},
@@ -8,17 +8,21 @@ use crate::{
 
 impl AniListAdapter {
     async fn source(&self, key: &Key) -> Result<Session> {
-        if *key != mapping::key(ANIME) {
-            return Err(Failure::invalid("unknown AniList list"));
+        let session = self.session().await?;
+        if *key != library_key(session.viewer.id) {
+            return Err(Failure::new(
+                FailureKind::Permission,
+                "unknown AniList list",
+            ));
         }
-        self.session().await
+        Ok(session)
     }
 }
 
 #[async_trait]
 impl LibraryProvider for AniListAdapter {
     async fn list_items(&self, source: Key, cursor: Option<String>) -> Result<ItemPage> {
-        let Session { client, user_id } = self.source(&source).await?;
+        let Session { client, viewer } = self.source(&source).await?;
         let chunk = match cursor {
             None => 1,
             Some(cursor) => cursor
@@ -26,7 +30,7 @@ impl LibraryProvider for AniListAdapter {
                 .map_err(|_| Failure::invalid("invalid AniList cursor"))?,
         };
         let (entries, more) = client
-            .library_page(user_id, chunk)
+            .library_page(viewer.id, chunk)
             .await
             .map_err(native_failure)?;
         Ok(ItemPage {

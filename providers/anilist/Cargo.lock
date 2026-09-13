@@ -1966,7 +1966,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=4e7fe571d2289d24abb2da327299c78e0f031019#4e7fe571d2289d24abb2da327299c78e0f031019"
+source = "git+https://github.com/trakkin/trakkin.git?rev=8ea43630112b48219040a2bde1bd241bbc2d6e74#8ea43630112b48219040a2bde1bd241bbc2d6e74"
 dependencies = [
  "hex",
  "httpdate",

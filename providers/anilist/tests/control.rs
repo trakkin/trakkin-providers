@@ -17,12 +17,13 @@ fn token_configuration() -> ConnectionConfiguration {
 }
 
 #[tokio::test]
-async fn access_token_opens_the_connection_and_discovers_sources() {
+async fn access_token_opens_the_account_and_discovers_sources() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(body_partial_json(json!({"operationName":"ViewerIdentity"})))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"data":{"Viewer":{"id":20}}})),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data":{"Viewer":{"id":20,"name":"Test owner"}}})),
         )
         .expect(1)
         .mount(&server)
@@ -32,13 +33,17 @@ async fn access_token_opens_the_connection_and_discovers_sources() {
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].key, "access_token");
     assert!(fields[0].secret);
-    adapter
+    let opened = adapter
         .open_connection(token_configuration())
         .await
         .unwrap();
+    assert_eq!(opened.accounts[0].key.value, "account:20");
     let sources = adapter.discover_sources().await.unwrap();
+    sources
+        .validate_accounts(&[opened.accounts[0].key.clone()])
+        .unwrap();
     assert_eq!(sources.sources.len(), 1);
-    assert_eq!(sources.sources[0].key.value, "anime");
+    assert_eq!(sources.sources[0].key.value, "anime:20");
 }
 
 #[tokio::test]

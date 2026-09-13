@@ -7,13 +7,12 @@ use tokio::sync::RwLock;
 use trakkin_provider_sdk::control::{ControlResult, ProviderControl, async_trait, model::*};
 
 use crate::{
-    client::{AniListClient, ENDPOINT},
+    client::{AniListClient, ENDPOINT, Viewer},
     mapping,
 };
 use errors::{native_failure, operation_failure};
 
 const ACCESS_TOKEN: &str = "access_token";
-const ANIME: &str = "anime";
 
 #[derive(Clone)]
 pub struct AniListAdapter {
@@ -24,7 +23,7 @@ pub struct AniListAdapter {
 #[derive(Clone)]
 struct Session {
     client: AniListClient,
-    user_id: u32,
+    viewer: Viewer,
 }
 
 impl Default for AniListAdapter {
@@ -83,7 +82,10 @@ impl ProviderControl for AniListAdapter {
         })
     }
 
-    async fn open_connection(&self, configuration: ConnectionConfiguration) -> ControlResult<()> {
+    async fn open_connection(
+        &self,
+        configuration: ConnectionConfiguration,
+    ) -> ControlResult<OpenConnectionResult> {
         let token = configured_token(&configuration).ok_or_else(|| {
             operation_failure(
                 FailureKind::InvalidInput,
@@ -101,18 +103,37 @@ impl ProviderControl for AniListAdapter {
         let token = token.as_str();
         let client =
             AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| invalid_token())?;
-        let user_id = client.viewer_id().await.map_err(native_failure)?;
-        *self.session.write().await = Some(Session { client, user_id });
-        Ok(())
+        let viewer = client.viewer().await.map_err(native_failure)?;
+        let accounts = vec![account(&viewer)];
+        *self.session.write().await = Some(Session { client, viewer });
+        Ok(OpenConnectionResult { accounts })
     }
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
+        let session = self.session().await?;
         Ok(DiscoverSourcesResult {
             sources: vec![SourceSnapshot {
-                key: mapping::key(ANIME),
+                key: library_key(session.viewer.id),
+                account_key: account(&session.viewer).key,
                 display_name: "Anime".into(),
+                kind: Term {
+                    namespace: "dev.trakkin.source".into(),
+                    name: "anime".into(),
+                },
+                availability: SourceAvailability::Available,
             }],
         })
+    }
+}
+
+fn library_key(viewer: u32) -> Key {
+    mapping::key(format!("anime:{viewer}"))
+}
+
+fn account(viewer: &Viewer) -> AccountSnapshot {
+    AccountSnapshot {
+        key: mapping::key(format!("account:{}", viewer.id)),
+        display_name: viewer.name.clone(),
     }
 }
 

@@ -1,5 +1,6 @@
 query ViewerIdentity {
   Viewer {
     id
+    name
   }
 }

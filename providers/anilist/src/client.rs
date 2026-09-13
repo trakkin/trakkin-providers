@@ -64,15 +64,16 @@ pub(crate) struct Title {
     pub(crate) user_preferred: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+pub struct Viewer {
+    pub id: u32,
+    pub name: String,
+}
+
 #[derive(Deserialize)]
 struct ViewerData {
     #[serde(rename = "Viewer")]
     viewer: Option<Viewer>,
-}
-
-#[derive(Deserialize)]
-struct Viewer {
-    id: u32,
 }
 
 #[derive(Deserialize)]
@@ -209,7 +210,7 @@ impl AniListClient {
         })
     }
 
-    pub async fn viewer_id(&self) -> Result<u32, AniListError> {
+    pub async fn viewer(&self) -> Result<Viewer, AniListError> {
         let response: ViewerData = self
             .execute(
                 "ViewerIdentity",
@@ -219,8 +220,9 @@ impl AniListClient {
             .await?;
         response
             .viewer
-            .map(|viewer| viewer.id)
-            .filter(|id| *id > 0 && *id <= i32::MAX as u32)
+            .filter(|viewer| {
+                viewer.id > 0 && viewer.id <= i32::MAX as u32 && !viewer.name.is_empty()
+            })
             .ok_or(AniListError::InvalidResponse)
     }
 

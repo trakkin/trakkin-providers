@@ -3,6 +3,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use trakkin_provider_sdk::common::{Failure, FailureKind, FailureRetryAdvice};
 
+use super::SourceError;
 use crate::client::PlexError;
 
 fn kind(error: &PlexError) -> FailureKind {
@@ -29,6 +30,14 @@ fn retry_delay(error: &PlexError) -> Option<u64> {
 pub(super) fn native_failure(error: PlexError) -> Failure {
     let failure = Failure::new(kind(&error), error.to_string());
     apply_retry_advice(&error, failure)
+}
+
+pub(super) fn source_failure(error: SourceError) -> Failure {
+    match error {
+        SourceError::Native(error) => native_failure(error),
+        SourceError::InvalidKey => Failure::invalid("invalid Plex library key"),
+        SourceError::Unknown => Failure::invalid("Plex library is no longer available"),
+    }
 }
 
 pub(super) fn open_connection_failure(error: &PlexError) -> Failure {
