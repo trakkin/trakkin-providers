@@ -1,0 +1,149 @@
+use std::collections::HashSet;
+
+use trakkin_provider_sdk::control::model::{
+    ConfigurationField, ConfigurationValue, ConfigurationValueKind, FieldProblem, ScalarValue,
+    SecretValue,
+};
+use url::Url;
+
+use super::PlexAdapter;
+
+#[derive(Clone, Debug)]
+pub(super) struct PlexSettings {
+    pub(super) server_url: String,
+    pub(super) token: String,
+}
+
+impl PlexAdapter {
+    pub(super) fn configuration_fields() -> Vec<ConfigurationField> {
+        vec![
+            ConfigurationField {
+                required: true,
+                placeholder: "http://localhost:32400".to_owned(),
+                ..ConfigurationField::new(
+                    "server_url",
+                    "Plex server URL",
+                    ConfigurationValueKind::Text,
+                )
+            },
+            ConfigurationField {
+                required: true,
+                secret: true,
+                ..ConfigurationField::new("token", "Plex token", ConfigurationValueKind::Text)
+            },
+        ]
+    }
+}
+
+impl PlexSettings {
+    pub(super) fn parse(
+        settings: &[ConfigurationValue],
+        secrets: &[SecretValue],
+    ) -> Result<Self, Vec<FieldProblem>> {
+        let mut server_url = None;
+        let mut token = None;
+        let mut problems = Vec::new();
+        let mut seen = HashSet::new();
+        for setting in settings {
+            if !seen.insert(setting.key.as_str()) {
+                problems.push(field_problem(
+                    &setting.key,
+                    "duplicate_field",
+                    "Field is duplicated.",
+                ));
+                continue;
+            }
+            match setting.key.as_str() {
+                "server_url" => match text(&setting.value) {
+                    Some(value) if Url::parse(value).is_ok() => {
+                        server_url = Some(value.to_owned());
+                    }
+                    Some(_) => problems.push(field_problem(
+                        "server_url",
+                        "invalid_url",
+                        "Enter a valid Plex server URL.",
+                    )),
+                    None => problems.push(field_problem(
+                        "server_url",
+                        "invalid_type",
+                        "Plex server URL must be text.",
+                    )),
+                },
+                _ => problems.push(field_problem(
+                    &setting.key,
+                    "unknown_field",
+                    "This connection field is not supported.",
+                )),
+            }
+        }
+        seen.clear();
+        for secret in secrets {
+            if !seen.insert(secret.key.as_str()) {
+                problems.push(field_problem(
+                    &secret.key,
+                    "duplicate_field",
+                    "Field is duplicated.",
+                ));
+                continue;
+            }
+            if secret.key != "token" {
+                problems.push(field_problem(
+                    &secret.key,
+                    "unknown_field",
+                    "This connection secret is not supported.",
+                ));
+                continue;
+            }
+            match std::str::from_utf8(&secret.value) {
+                Ok("") => problems.push(field_problem(
+                    "token",
+                    "required",
+                    "Plex token is required.",
+                )),
+                Ok(value) => token = Some(value.to_owned()),
+                Err(_) => problems.push(field_problem(
+                    "token",
+                    "invalid_type",
+                    "Plex token must be UTF-8 text.",
+                )),
+            }
+        }
+        if server_url.is_none() && !problems.iter().any(|problem| problem.path == "server_url") {
+            problems.push(field_problem(
+                "server_url",
+                "required",
+                "Plex server URL is required.",
+            ));
+        }
+        if token.is_none() && !problems.iter().any(|problem| problem.path == "token") {
+            problems.push(field_problem(
+                "token",
+                "required",
+                "Plex token is required.",
+            ));
+        }
+        if problems.is_empty() {
+            Ok(Self {
+                server_url: server_url.expect("validated server URL"),
+                token: token.expect("validated token"),
+            })
+        } else {
+            Err(problems)
+        }
+    }
+}
+
+fn field_problem(path: &str, code: &str, message: &str) -> FieldProblem {
+    FieldProblem {
+        path: path.to_owned(),
+        code: code.to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+fn text(value: &ScalarValue) -> Option<&str> {
+    match value {
+        ScalarValue::Text(text) => Some(text),
+        _ => None,
+    }
+}
