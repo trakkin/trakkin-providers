@@ -1,0 +1,20 @@
+query ResolveMedia($id: Int!) {
+  Media(id: $id) {
+    id
+    type
+    episodes
+    title {
+      userPreferred
+      romaji
+      english
+    }
+    mediaListEntry {
+      id
+      userId
+      mediaId
+      status
+      progress
+      updatedAt
+    }
+  }
+}

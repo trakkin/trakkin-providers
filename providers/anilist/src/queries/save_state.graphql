@@ -1,0 +1,20 @@
+mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $status: MediaListStatus) {
+  SaveMediaListEntry(id: $id, mediaId: $mediaId, progress: $progress, status: $status) {
+    id
+    userId
+    mediaId
+    status
+    progress
+    updatedAt
+    media {
+      id
+      type
+      episodes
+      title {
+        userPreferred
+        romaji
+        english
+      }
+    }
+  }
+}

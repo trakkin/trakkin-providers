@@ -70,6 +70,24 @@ impl PlexClient {
         Ok(envelope.media_container)
     }
 
+    pub async fn get_container_page<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        start: usize,
+        size: usize,
+    ) -> Result<T, PlexError> {
+        let response = send(
+            self.request(Method::GET, path)?
+                .query(query)
+                .header("X-Plex-Container-Start", start)
+                .header("X-Plex-Container-Size", size),
+        )
+        .await?;
+        let envelope: MediaContainerEnvelope<T> = decode_response(response).await?;
+        Ok(envelope.media_container)
+    }
+
     pub async fn request_json<T: DeserializeOwned>(
         &self,
         method: Method,

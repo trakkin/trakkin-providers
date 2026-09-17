@@ -58,6 +58,45 @@ async fn graphql_errors_and_null_data_never_become_partial_success_or_leak_paylo
 }
 
 #[tokio::test]
+async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion_boundary() {
+    let entry = json!({"id":11,"userId":12,"mediaId":13,"status":null,"progress":null,"updatedAt":null,
+        "media":{"id":13,"type":"ANIME","episodes":null,"title":{"userPreferred":"Title","romaji":null,"english":null}}});
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":{"MediaListCollection":{
+        "hasNextChunk":false,"lists":[{"entries":[entry.clone()]},{"entries":[entry.clone()]}]
+    }}}))).mount(&server).await;
+    let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
+    let (entries, next) = client.library_page(12, 1, 500).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(!next);
+    assert_eq!(entries[0].progress, None);
+    assert_eq!(entries[0].status, None);
+    let mut foreign = entry.clone();
+    foreign["userId"] = json!(99);
+    for collection in [
+        json!({"hasNextChunk":null,"lists":[]}),
+        json!({"hasNextChunk":true,"lists":[]}),
+        json!({"hasNextChunk":false,"lists":null}),
+        json!({"hasNextChunk":false,"lists":[null]}),
+        json!({"hasNextChunk":false,"lists":[{"entries":[null]}]}),
+        json!({"hasNextChunk":false,"lists":[{"entries":[foreign]}]}),
+    ] {
+        server.reset().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data":{"MediaListCollection":collection}})),
+            )
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client.library_page(12, 1, 500).await.unwrap_err(),
+            AniListError::InvalidResponse
+        );
+    }
+}
+
+#[tokio::test]
 async fn redirects_fail_without_forwarding_authorization() {
     let destination = MockServer::start().await;
     Mock::given(method("POST"))
@@ -83,4 +122,30 @@ async fn redirects_fail_without_forwarding_authorization() {
             Err(AniListError::Configuration)
         ));
     }
+}
+
+#[tokio::test]
+async fn current_list_reader_rejects_conflicting_custom_group_duplicates_and_foreign_lookup_entries()
+ {
+    let entry = json!({"id":11,"userId":12,"mediaId":13,"status":"CURRENT","progress":1,"media":{"id":13,"type":"ANIME"}});
+    let mut conflicting = entry.clone();
+    conflicting["progress"] = json!(2);
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":{"MediaListCollection":{"hasNextChunk":false,"lists":[{"entries":[entry]},{"entries":[conflicting]}]}}}))).mount(&server).await;
+    let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
+    assert_eq!(
+        client.library_page(12, 1, 20).await.unwrap_err(),
+        AniListError::InvalidResponse
+    );
+    server.reset().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data":{"Media":{"id":13,"mediaListEntry":{"id":11,"userId":99,"mediaId":13}}}}),
+        ))
+        .mount(&server)
+        .await;
+    assert_eq!(
+        client.resolve_media(12, 13).await.unwrap_err(),
+        AniListError::InvalidResponse
+    );
 }

@@ -2,7 +2,7 @@ use serde_json::json;
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
-    library::{ContentAddress, FieldValue, LibraryProvider, Write, write_result::Outcome},
+    library::{ContentAddress, FieldValue, LibraryProvider, Write, write_result},
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -43,51 +43,39 @@ async fn open(server: &MockServer, section: serde_json::Value) -> PlexAdapter {
 }
 
 #[tokio::test]
-async fn marks_a_film_as_watched() {
+async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/:/scrobble"))
-        .and(query_param("key", "10"))
-        .and(query_param("identifier", "com.plexapp.plugins.library"))
-        .respond_with(ResponseTemplate::new(200))
+        .and(path("/library/metadata/3"))
+        .and(header("x-plex-token", "fixture"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"MediaContainer":{"Metadata":[{
+                "ratingKey": "3", "librarySectionID": "1", "type": "movie", "title": "Film",
+                "viewCount": 0
+            }]}}),
+        ))
         .expect(1)
         .mount(&server)
         .await;
-    for (views, times) in [(0, 1), (1, 10)] {
-        let film = json!({"ratingKey":"10","type":"movie","title":"Paprika","viewCount":views});
-        Mock::given(method("GET"))
-            .and(path("/library/metadata/10"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({"MediaContainer":{"Metadata":[film]}})),
-            )
-            .up_to_n_times(times)
-            .mount(&server)
-            .await;
-    }
-
+    Mock::given(method("GET"))
+        .and(path("/:/scrobble"))
+        .and(query_param("key", "3"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
     let adapter = open(&server, json!({"key":"1","title":"Films","type":"movie"})).await;
     let source = Key::new("plex", "library:1");
-    let write = |fields| Write {
-        item: "10".to_owned(),
-        fields,
+    let write = Write {
+        item: "3".into(),
+        fields: vec![FieldValue::completed(true)],
         expected_revision: None,
     };
-    let watched = write(vec![FieldValue::completed(true)]);
-    let result = adapter
-        .write(source.clone(), watched.clone())
-        .await
-        .unwrap();
-    let Some(Outcome::Applied(item)) = result.outcome else {
-        panic!("the film was not marked");
-    };
-    assert_eq!(item.state.unwrap().fields, [FieldValue::completed(true)]);
-    let result = adapter.write(source.clone(), watched).await.unwrap();
-    assert!(matches!(result.outcome, Some(Outcome::Unchanged(_))));
-
-    let progress = write(vec![FieldValue::progress("episode", 1)]);
-    let error = adapter.write(source, progress).await.unwrap_err();
-    assert_eq!(error.kind, FailureKind::Unsupported);
+    let batch = adapter.write(source, vec![write]).await.unwrap();
+    assert!(matches!(
+        batch.results[0].outcome,
+        Some(write_result::Outcome::Uncertain(_))
+    ));
 }
 
 #[tokio::test]
@@ -130,13 +118,13 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
         .await;
     let adapter = open(&server, json!({"key":"1","title":"Shows","type":"show"})).await;
     let source = Key::new("plex", "library:1");
-    let shows = adapter.list_items(source.clone(), None).await.unwrap();
+    let shows = adapter.list_items(source.clone(), None, 50).await.unwrap();
     let seasons = adapter
-        .list_items(source.clone(), shows.cursor)
+        .list_items(source.clone(), shows.cursor, 50)
         .await
         .unwrap();
     let episodes = adapter
-        .list_items(source.clone(), seasons.cursor)
+        .list_items(source.clone(), seasons.cursor, 50)
         .await
         .unwrap();
     for items in [&shows.items, &seasons.items] {

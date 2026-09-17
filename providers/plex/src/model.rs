@@ -42,7 +42,10 @@ pub struct LibrarySection {
 #[serde(rename_all = "camelCase")]
 pub struct MetadataContainer {
     #[serde(default)]
-    pub total_size: usize,
+    pub size: usize,
+    #[serde(default)]
+    pub offset: usize,
+    pub total_size: Option<usize>,
     #[serde(rename = "Metadata", default)]
     pub metadata: Vec<MediaItem>,
 }
@@ -51,6 +54,12 @@ pub struct MetadataContainer {
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {
     pub rating_key: String,
+    #[serde(
+        rename = "librarySectionID",
+        default,
+        deserialize_with = "deserialize_section_id"
+    )]
+    pub library_section_id: Option<String>,
     #[serde(default)]
     pub key: String,
     pub parent_rating_key: Option<String>,
@@ -68,4 +77,21 @@ pub struct MediaItem {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PlexGuid {
     pub id: String,
+}
+
+fn deserialize_section_id<'de, Deserializer>(
+    deserializer: Deserializer,
+) -> Result<Option<String>, Deserializer::Error>
+where
+    Deserializer: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    match value {
+        None => Ok(None),
+        Some(serde_json::Value::String(value)) => Ok(Some(value)),
+        Some(serde_json::Value::Number(value)) if value.is_u64() => Ok(Some(value.to_string())),
+        _ => Err(serde::de::Error::custom(
+            "invalid Plex library section identity",
+        )),
+    }
 }

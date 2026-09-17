@@ -11,8 +11,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use trakkin_provider_sdk::http::retry_after_seconds;
 
+use crate::{
+    mapping::MEDIA_TYPE,
+    model::{CollectionData, ListEntry, Media, MediaData, SavedEntryData, Viewer, ViewerData},
+};
+
 pub(crate) const ENDPOINT: &str = "https://graphql.anilist.co";
-const LOOKUP_SIZE: usize = 50;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AniListError {
@@ -41,92 +45,6 @@ pub struct AniListClient {
     authorization: HeaderValue,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct Entry {
-    pub(crate) status: Option<String>,
-    #[serde(default)]
-    pub(crate) progress: u32,
-    #[serde(rename = "updatedAt")]
-    pub(crate) updated_at: Option<i64>,
-    pub(crate) media: Media,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Media {
-    pub(crate) id: u32,
-    pub(crate) title: Title,
-    pub(crate) episodes: Option<u32>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Title {
-    pub(crate) user_preferred: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
-pub struct Viewer {
-    pub id: u32,
-    pub name: String,
-}
-
-#[derive(Deserialize)]
-struct ViewerData {
-    #[serde(rename = "Viewer")]
-    viewer: Option<Viewer>,
-}
-
-#[derive(Deserialize)]
-struct CollectionData {
-    #[serde(rename = "MediaListCollection")]
-    collection: Collection,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Collection {
-    has_next_chunk: bool,
-    lists: Vec<List>,
-}
-
-#[derive(Deserialize)]
-struct List {
-    entries: Vec<Entry>,
-}
-
-#[derive(Deserialize)]
-struct LookupData {
-    #[serde(rename = "Page")]
-    page: LookupPage,
-}
-
-#[derive(Deserialize)]
-struct LookupPage {
-    media: Vec<LookupMedia>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LookupMedia {
-    #[serde(flatten)]
-    media: Media,
-    media_list_entry: Option<LookupEntry>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LookupEntry {
-    status: Option<String>,
-    progress: Option<u32>,
-    updated_at: Option<i64>,
-}
-
-#[derive(Deserialize)]
-struct SaveData {
-    #[serde(rename = "SaveMediaListEntry")]
-    entry: Entry,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Operation<'a> {
@@ -151,12 +69,6 @@ struct GraphqlError {
 #[derive(Deserialize)]
 struct GraphqlExtensions {
     status: Option<u16>,
-}
-
-impl Entry {
-    pub(crate) fn revision(&self) -> Option<String> {
-        self.updated_at.map(|updated_at| updated_at.to_string())
-    }
 }
 
 impl From<reqwest::Error> for AniListError {
@@ -226,72 +138,124 @@ impl AniListClient {
             .ok_or(AniListError::InvalidResponse)
     }
 
-    pub(crate) async fn library_page(
+    pub async fn resolve_media(
         &self,
-        user_id: u32,
+        viewer_id: u32,
+        media_id: u32,
+    ) -> Result<Option<(Media, Option<ListEntry>)>, AniListError> {
+        let data: MediaData = match self
+            .execute(
+                "ResolveMedia",
+                include_str!("queries/resolve_media.graphql"),
+                &json!({"id": media_id}),
+            )
+            .await
+        {
+            Ok(data) => data,
+            Err(AniListError::Http(404)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let Some(lookup) = data.media else {
+            return Ok(None);
+        };
+        if lookup.media.id != media_id {
+            return Err(AniListError::InvalidResponse);
+        }
+        let entry = lookup.media_list_entry;
+        if entry.as_ref().is_some_and(|entry| {
+            entry.user_id != viewer_id || entry.media_id != media_id || entry.id == 0
+        }) {
+            return Err(AniListError::InvalidResponse);
+        }
+        Ok(Some((lookup.media, entry)))
+    }
+
+    pub async fn library_page(
+        &self,
+        viewer_id: u32,
         chunk: u32,
-    ) -> Result<(Vec<Entry>, bool), AniListError> {
+        limit: u32,
+    ) -> Result<(Vec<ListEntry>, bool), AniListError> {
+        if viewer_id == 0
+            || viewer_id > i32::MAX as u32
+            || chunk == 0
+            || chunk > i32::MAX as u32
+            || limit == 0
+            || limit > 500
+        {
+            return Err(AniListError::Configuration);
+        }
+        let variables = json!({
+            "userId": viewer_id, "chunk": chunk, "perChunk": limit,
+        });
         let data: CollectionData = self
             .execute(
                 "LibraryPage",
                 include_str!("queries/library_page.graphql"),
-                &json!({ "userId": user_id, "chunk": chunk }),
-            )
-            .await?;
-        let entries = data
-            .collection
-            .lists
-            .into_iter()
-            .flat_map(|list| list.entries)
-            .collect();
-        Ok((entries, data.collection.has_next_chunk))
-    }
-
-    pub(crate) async fn lookup(&self, ids: &[u32]) -> Result<Vec<Entry>, AniListError> {
-        let mut entries = Vec::new();
-        for ids in ids.chunks(LOOKUP_SIZE) {
-            let data: LookupData = self
-                .execute(
-                    "Lookup",
-                    include_str!("queries/lookup.graphql"),
-                    &json!({ "ids": ids }),
-                )
-                .await?;
-            entries.extend(data.page.media.into_iter().map(|found| {
-                let entry = found.media_list_entry.as_ref();
-                Entry {
-                    status: entry.and_then(|entry| entry.status.clone()),
-                    progress: entry.and_then(|entry| entry.progress).unwrap_or_default(),
-                    updated_at: entry.and_then(|entry| entry.updated_at),
-                    media: found.media,
-                }
-            }));
-        }
-        Ok(entries)
-    }
-
-    // Variables that are left out keep their value on AniList.
-    pub(crate) async fn save_entry(
-        &self,
-        media_id: u32,
-        status: Option<&str>,
-        progress: Option<u32>,
-    ) -> Result<Entry, AniListError> {
-        let mut variables = json!({ "mediaId": media_id });
-        if let Some(status) = status {
-            variables["status"] = status.into();
-        }
-        if let Some(progress) = progress {
-            variables["progress"] = progress.into();
-        }
-        let data: SaveData = self
-            .execute(
-                "SaveEntry",
-                include_str!("queries/save_entry.graphql"),
                 &variables,
             )
             .await?;
-        Ok(data.entry)
+        let collection = data.collection.ok_or(AniListError::InvalidResponse)?;
+        let next = collection
+            .has_next_chunk
+            .ok_or(AniListError::InvalidResponse)?;
+        let mut entries = std::collections::BTreeMap::new();
+        let mut media_ids = std::collections::BTreeMap::new();
+        for group in collection.lists.ok_or(AniListError::InvalidResponse)? {
+            for entry in group
+                .ok_or(AniListError::InvalidResponse)?
+                .entries
+                .ok_or(AniListError::InvalidResponse)?
+            {
+                let entry = entry.ok_or(AniListError::InvalidResponse)?;
+                if entry.id == 0
+                    || entry.media_id == 0
+                    || entry.user_id != viewer_id
+                    || entry.media.as_ref().is_none_or(|media| {
+                        media.id != entry.media_id
+                            || media.media_type.as_deref() != Some(MEDIA_TYPE)
+                    })
+                {
+                    return Err(AniListError::InvalidResponse);
+                }
+                if let Some(previous) = entries.get(&entry.id) {
+                    if previous != &entry {
+                        return Err(AniListError::InvalidResponse);
+                    }
+                    continue;
+                }
+                if media_ids.insert(entry.media_id, entry.id).is_some()
+                    || entries.len() >= limit as usize
+                {
+                    return Err(AniListError::InvalidResponse);
+                }
+                entries.insert(entry.id, entry);
+            }
+        }
+        if next && entries.is_empty() {
+            return Err(AniListError::InvalidResponse);
+        }
+        let entries = entries.into_values().collect();
+        Ok((entries, next))
+    }
+
+    pub async fn save_state(
+        &self,
+        viewer_id: u32,
+        variables: Value,
+    ) -> Result<ListEntry, AniListError> {
+        let data: SavedEntryData = self
+            .execute(
+                "SaveState",
+                include_str!("queries/save_state.graphql"),
+                &variables,
+            )
+            .await?;
+        let entry = data.entry.ok_or(AniListError::InvalidResponse)?;
+        if entry.user_id != viewer_id || entry.id == 0 || entry.media_id == 0 {
+            return Err(AniListError::InvalidResponse);
+        }
+        Ok(entry)
     }
 
     async fn execute<T: DeserializeOwned>(

@@ -1,5 +1,6 @@
 mod errors;
 mod library;
+mod write;
 
 use std::sync::Arc;
 
@@ -7,8 +8,9 @@ use tokio::sync::RwLock;
 use trakkin_provider_sdk::control::{ControlResult, ProviderControl, async_trait, model::*};
 
 use crate::{
-    client::{AniListClient, ENDPOINT, Viewer},
+    client::{AniListClient, ENDPOINT},
     mapping,
+    model::Viewer,
 };
 use errors::{native_failure, operation_failure};
 

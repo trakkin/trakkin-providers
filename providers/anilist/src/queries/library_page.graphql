@@ -1,16 +1,22 @@
-query LibraryPage($userId: Int!, $chunk: Int!) {
-  MediaListCollection(userId: $userId, type: ANIME, chunk: $chunk, perChunk: 500, sort: [MEDIA_ID]) {
+query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
+  MediaListCollection(userId: $userId, type: ANIME, chunk: $chunk, perChunk: $perChunk, sort: [MEDIA_ID]) {
     hasNextChunk
     lists {
       entries {
+        id
+        userId
+        mediaId
         status
         progress
         updatedAt
         media {
           id
+          type
           episodes
           title {
             userPreferred
+            romaji
+            english
           }
         }
       }

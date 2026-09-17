@@ -1,13 +1,21 @@
+use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{AniListAdapter, Session, errors::native_failure, library_key};
 use crate::{
-    client::AniListError,
-    mapping::{self, ANILIST, PROGRESS_AXIS},
+    mapping::{self, ANILIST, MEDIA_TYPE},
+    model::ListEntry,
 };
 
+#[derive(Deserialize, Serialize)]
+struct Cursor {
+    source: Key,
+    limit: u32,
+    page: u32,
+}
+
 impl AniListAdapter {
-    async fn source(&self, key: &Key) -> Result<Session> {
+    pub(super) async fn source(&self, key: &Key) -> Result<Session> {
         let session = self.session().await?;
         if *key != library_key(session.viewer.id) {
             return Err(Failure::new(
@@ -21,76 +29,92 @@ impl AniListAdapter {
 
 #[async_trait]
 impl LibraryProvider for AniListAdapter {
-    async fn list_items(&self, source: Key, cursor: Option<String>) -> Result<ItemPage> {
-        let Session { client, viewer } = self.source(&source).await?;
-        let chunk = match cursor {
-            None => 1,
-            Some(cursor) => cursor
-                .parse()
-                .map_err(|_| Failure::invalid("invalid AniList cursor"))?,
-        };
-        let (entries, more) = client
-            .library_page(viewer.id, chunk)
+    async fn list_items(
+        &self,
+        source: Key,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<ItemPage> {
+        let session = self.source(&source).await?;
+        let mut cursor = cursor
+            .map(|cursor| serde_json::from_str::<Cursor>(&cursor))
+            .transpose()
+            .map_err(|_| Failure::invalid("invalid AniList cursor"))?
+            .unwrap_or_else(|| Cursor {
+                source: source.clone(),
+                limit,
+                page: 1,
+            });
+        if cursor.source != source || cursor.limit != limit || cursor.page == 0 {
+            return Err(Failure::invalid("AniList cursor does not match this scan"));
+        }
+        let (entries, more) = session
+            .client
+            .library_page(session.viewer.id, cursor.page, limit)
             .await
             .map_err(native_failure)?;
+        cursor.page = cursor
+            .page
+            .checked_add(1)
+            .ok_or_else(|| Failure::invalid("too many AniList pages"))?;
+        let items = entries.iter().map(item).collect::<Result<_>>()?;
         Ok(ItemPage {
-            items: mapping::items(&entries),
-            cursor: more.then(|| (chunk + 1).to_string()),
+            items,
+            cursor: more.then(|| serde_json::to_string(&cursor).expect("cursor serializes")),
         })
     }
 
-    async fn lookup(&self, source: Key, references: Vec<String>) -> Result<Vec<Item>> {
+    async fn lookup(&self, source: Key, references: Vec<String>) -> Result<Matches> {
         let session = self.source(&source).await?;
         let prefix = format!("{ANILIST}://media/");
-        let ids: Vec<u32> = references
-            .iter()
-            .filter_map(|reference| reference.strip_prefix(&prefix)?.parse().ok())
-            .collect();
-        let entries = session.client.lookup(&ids).await.map_err(native_failure)?;
-        Ok(mapping::items(&entries))
+        let mut matches = Vec::new();
+        for reference in references {
+            let result = match reference.strip_prefix(&prefix) {
+                Some(key) => get(&session, key)
+                    .await
+                    .map(|item| item.into_iter().collect()),
+                None => Err(Failure::unsupported()),
+            };
+            matches.push(Match::outcome(reference, result));
+        }
+        Ok(Matches { matches })
     }
 
-    async fn write(&self, source: Key, write: Write) -> Result<WriteResult> {
-        let Session { client, .. } = self.source(&source).await?;
-        let missing = || Failure::invalid("unknown AniList item");
-        let id = write.item.parse().map_err(|_| missing())?;
-        let entry = client
-            .lookup(&[id])
-            .await
-            .map_err(native_failure)?
-            .pop()
-            .ok_or_else(missing)?;
-        if entry.revision() != write.expected_revision {
-            return Ok(WriteResult::conflicted(mapping::item(&entry)));
+    async fn write(&self, source: Key, writes: Vec<Write>) -> Result<Writes> {
+        if writes.len() != 1 {
+            return Err(Failure::invalid("expected one native write"));
         }
-
-        let mut status = None;
-        let mut progress = None;
-        for field in write.fields {
-            let kind = field.field.and_then(|field| field.kind);
-            let value = field.value.and_then(|value| value.kind);
-            match (kind, value) {
-                (Some(field::Kind::Completed(())), Some(value::Kind::Flag(true))) => {
-                    status = Some("COMPLETED");
-                }
-                (Some(field::Kind::Progress(axis)), Some(value::Kind::Count(count)))
-                    if axis == PROGRESS_AXIS =>
-                {
-                    progress = Some(count);
-                }
-                _ => return Err(Failure::unsupported()),
-            }
+        let session = self.source(&source).await?;
+        let mut results = Vec::with_capacity(writes.len());
+        for write in writes {
+            results.push(super::write::write(&session, write).await);
         }
-        // AniList keeps a title in the plans, or on hold, when only its progress changes.
-        if status.is_none() && !matches!(entry.status.as_deref(), Some("CURRENT" | "REPEATING")) {
-            status = Some("CURRENT");
-        }
-        Ok(match client.save_entry(id, status, progress).await {
-            Ok(entry) => WriteResult::applied(mapping::item(&entry)),
-            Err(AniListError::Transport) => {
-                WriteResult::uncertain(native_failure(AniListError::Transport))
-            }
-            Err(error) => WriteResult::rejected(native_failure(error)),
-        })
+        Ok(Writes { results })
     }
+}
+
+async fn get(session: &Session, key: &str) -> Result<Option<Item>> {
+    let id = item_id(key)?;
+    Ok(session
+        .client
+        .resolve_media(session.viewer.id, id)
+        .await
+        .map_err(native_failure)?
+        .filter(|(native, _)| native.media_type.as_deref() == Some(MEDIA_TYPE))
+        .map(|(native, entry)| mapping::item(&native, entry.as_ref())))
+}
+
+fn item(entry: &ListEntry) -> Result<Item> {
+    let native = entry
+        .media
+        .as_ref()
+        .ok_or_else(|| Failure::new(FailureKind::InvalidData, "missing AniList item"))?;
+    Ok(mapping::item(native, Some(entry)))
+}
+
+pub(super) fn item_id(key: &str) -> Result<u32> {
+    key.parse::<u32>()
+        .ok()
+        .filter(|id| (1..=i32::MAX as u32).contains(id) && id.to_string() == key)
+        .ok_or_else(|| Failure::invalid("invalid AniList item key"))
 }

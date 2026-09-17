@@ -1,0 +1,81 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+pub struct Viewer {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListEntry {
+    pub id: u32,
+    pub user_id: u32,
+    pub media_id: u32,
+    pub status: Option<String>,
+    pub progress: Option<u32>,
+    pub updated_at: Option<i64>,
+    pub media: Option<Media>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub id: u32,
+    #[serde(rename = "type")]
+    pub media_type: Option<String>,
+    pub episodes: Option<u32>,
+    pub title: Option<Title>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Title {
+    pub user_preferred: Option<String>,
+    pub romaji: Option<String>,
+    pub english: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct ViewerData {
+    pub viewer: Option<Viewer>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct MediaData {
+    pub media: Option<MediaLookup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MediaLookup {
+    #[serde(flatten)]
+    pub media: Media,
+    pub media_list_entry: Option<ListEntry>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SavedEntryData {
+    #[serde(rename = "SaveMediaListEntry")]
+    pub entry: Option<ListEntry>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CollectionData {
+    #[serde(rename = "MediaListCollection")]
+    pub collection: Option<Collection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Collection {
+    pub lists: Option<Vec<Option<ListGroup>>>,
+    pub has_next_chunk: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListGroup {
+    pub entries: Option<Vec<Option<ListEntry>>>,
+}

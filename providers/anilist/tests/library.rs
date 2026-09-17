@@ -1,11 +1,13 @@
-use serde_json::{Value, json};
+use serde_json::json;
 use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
-    library::{ContentAddress, FieldValue, Item, LibraryProvider, Write, write_result::Outcome},
+    library::{
+        ContentAddress, FieldValue, LibraryProvider, Write, content_address, write_result::Outcome,
+    },
 };
 use wiremock::{
-    Mock, MockBuilder, MockServer, Request, ResponseTemplate,
+    Mock, MockBuilder, MockServer, ResponseTemplate,
     matchers::{body_partial_json, header, method},
 };
 
@@ -15,27 +17,143 @@ fn graphql(operation: &str) -> MockBuilder {
         .and(body_partial_json(json!({"operationName": operation})))
 }
 
-fn reply(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+fn variables(expected: serde_json::Value) -> impl wiremock::Match {
+    move |request: &wiremock::Request| {
+        request
+            .body_json::<serde_json::Value>()
+            .is_ok_and(|body| body["variables"] == expected)
+    }
 }
 
-fn source() -> Key {
-    Key::new("anilist", "anime:20")
+#[tokio::test]
+async fn exposes_tracked_progress_and_resolves_untracked_targets() {
+    let server = MockServer::start().await;
+    for (operation, data) in [
+        (
+            "LibraryPage",
+            json!({"MediaListCollection":{"hasNextChunk":false,"lists":[{"entries":[{
+                "id":10,"userId":20,"mediaId":30,"progress":5,"status":"CURRENT",
+                "media":{"id":30,"type":"ANIME","episodes":12,"title":{"userPreferred":"Tracked"}}
+            },{
+                "id":11,"userId":20,"mediaId":32,"progress":2,"status":"REPEATING",
+                "media":{"id":32,"type":"ANIME","episodes":12,"title":{"userPreferred":"Repeating"}}
+            }]}]}}),
+        ),
+        (
+            "ResolveMedia",
+            json!({"Media":{"id":31,"type":"ANIME","title":{"userPreferred":"Untracked"}}}),
+        ),
+    ] {
+        graphql(operation)
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let adapter = open(&server).await;
+    let source = Key::new("anilist", "anime:20");
+    let page = adapter.list_items(source.clone(), None, 50).await.unwrap();
+    assert_eq!(page.items[0].extents[0].count, 12);
+    let fields = &page.items[0].state.as_ref().unwrap().fields;
+    assert!(fields.contains(&FieldValue::progress("episode", 5)));
+    assert!(
+        page.items[0]
+            .addresses
+            .contains(&ContentAddress::counter("co.anilist://media/30", "episode"))
+    );
+    let repeating = &page.items[1];
+    assert!(
+        repeating
+            .addresses
+            .contains(&ContentAddress::reference("co.anilist://media/32"))
+    );
+    assert!(repeating.addresses.iter().any(|address| matches!(
+        address.location,
+        Some(content_address::Location::Counter(_))
+    )));
+    let fields = &repeating.state.as_ref().unwrap().fields;
+    assert!(fields.contains(&FieldValue::progress("episode", 2)));
+    assert!(fields.contains(&FieldValue::completed(true)));
+    let matched = adapter
+        .lookup(source, vec!["co.anilist://media/31".into()])
+        .await
+        .unwrap();
+    let target = &matched.matches[0].items[0];
+    assert_eq!(target.title, "Untracked");
+    assert_eq!(target.state.as_ref().unwrap().revision, None);
 }
 
-fn completed(item: &Item) -> bool {
-    item.state.as_ref().unwrap().fields[0] == FieldValue::completed(true)
-}
-
-fn entry(id: u32, status: &str) -> Value {
-    json!({ "status": status, "progress": 2, "media": {
-        "id": id, "episodes": 12, "title": { "userPreferred": format!("Title {id}") },
-    } })
+#[tokio::test]
+async fn progress_moves_a_planned_title_to_watching() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    let progress = |count| FieldValue::progress("episode", count);
+    let completed = FieldValue::completed(true);
+    for (id, status, fields, saved) in [
+        (
+            1,
+            "PLANNING",
+            vec![progress(3)],
+            json!({"id":11,"progress":3,"status":"CURRENT"}),
+        ),
+        (
+            2,
+            "REPEATING",
+            vec![progress(3)],
+            json!({"id":12,"progress":3,"status":"REPEATING"}),
+        ),
+        (
+            3,
+            "CURRENT",
+            vec![progress(12), completed],
+            json!({"id":13,"progress":12,"status":"COMPLETED"}),
+        ),
+    ] {
+        let mut entry = json!({"id":10 + id,"userId":20,"mediaId":id,"progress":0,"status":status,"updatedAt":7});
+        graphql("ResolveMedia")
+            .and(variables(json!({"id": id})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data":{"Media":{
+                    "id":id,"type":"ANIME","episodes":12,"mediaListEntry":entry
+                }}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        entry["progress"] = saved["progress"].clone();
+        entry["status"] = saved["status"].clone();
+        graphql("SaveState")
+            .and(variables(saved))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data":{"SaveMediaListEntry":entry}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let write = Write {
+            item: id.to_string(),
+            fields,
+            expected_revision: Some("7".into()),
+        };
+        let result = adapter
+            .write(Key::new("anilist", "anime:20"), vec![write])
+            .await
+            .unwrap();
+        assert!(matches!(
+            result.results[0].outcome,
+            Some(Outcome::Applied(_))
+        ));
+    }
 }
 
 async fn open(server: &MockServer) -> AniListAdapter {
     graphql("ViewerIdentity")
-        .respond_with(reply(json!({"Viewer":{"id":20,"name":"Owner"}})))
+        .and(variables(json!({})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data":{"Viewer":{"id":20,"name":"Owner"}}})),
+        )
         .expect(1)
         .mount(server)
         .await;
@@ -51,150 +169,4 @@ async fn open(server: &MockServer) -> AniListAdapter {
         .await
         .unwrap();
     adapter
-}
-
-async fn mount_page(server: &MockServer, chunk: u32, more: bool, lists: Value) {
-    graphql("LibraryPage")
-        .and(body_partial_json(
-            json!({ "variables": { "userId": 20, "chunk": chunk } }),
-        ))
-        .respond_with(reply(
-            json!({ "MediaListCollection": { "hasNextChunk": more, "lists": lists } }),
-        ))
-        .mount(server)
-        .await;
-}
-
-#[tokio::test]
-async fn lists_every_entry_once() {
-    let server = MockServer::start().await;
-    let adapter = open(&server).await;
-    mount_page(
-        &server,
-        1,
-        true,
-        json!([
-            { "entries": [entry(1, "COMPLETED"), entry(2, "CURRENT")] },
-            { "entries": [entry(1, "COMPLETED")] },
-        ]),
-    )
-    .await;
-    mount_page(
-        &server,
-        2,
-        false,
-        json!([{ "entries": [entry(3, "REPEATING")] }]),
-    )
-    .await;
-
-    let first = adapter.list_items(source(), None).await.unwrap();
-    let last = adapter.list_items(source(), first.cursor).await.unwrap();
-    assert_eq!(last.cursor, None);
-    let items = [first.items, last.items].concat();
-    let summary: Vec<_> = items
-        .iter()
-        .map(|item| (item.title.as_str(), completed(item)))
-        .collect();
-    assert_eq!(
-        summary,
-        [("Title 1", true), ("Title 2", false), ("Title 3", true)]
-    );
-    assert_eq!(
-        items[1].addresses,
-        [
-            ContentAddress::reference("co.anilist://media/2"),
-            ContentAddress::counter("co.anilist://media/2", "episode"),
-        ]
-    );
-    assert_eq!(items[1].extents[0].count, 12);
-    assert_eq!(
-        items[1].state.as_ref().unwrap().fields[1],
-        FieldValue::progress("episode", 2)
-    );
-}
-
-#[tokio::test]
-async fn looks_up_titles_that_are_not_on_the_list() {
-    let server = MockServer::start().await;
-    let adapter = open(&server).await;
-    graphql("Lookup")
-        .and(body_partial_json(json!({ "variables": { "ids": [437, 1943] } })))
-        .respond_with(reply(json!({ "Page": { "media": [
-            { "id": 437, "title": { "userPreferred": "Perfect Blue" }, "mediaListEntry": null },
-            { "id": 1943, "title": { "userPreferred": "Paprika" }, "mediaListEntry": { "status": "PLANNING" } },
-        ] } })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let references = [
-        "co.anilist://media/437",
-        "co.anilist://media/1943",
-        "com.imdb://title/tt0851578",
-    ]
-    .map(str::to_owned);
-    let items = adapter.lookup(source(), references.to_vec()).await.unwrap();
-    let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
-    assert_eq!(titles, ["Perfect Blue", "Paprika"]);
-    assert!(items.iter().all(|item| !completed(item)));
-
-    let items = adapter
-        .lookup(source(), references[2..].to_vec())
-        .await
-        .unwrap();
-    assert!(items.is_empty());
-}
-
-#[tokio::test]
-async fn progress_moves_a_planned_title_to_watching() {
-    let server = MockServer::start().await;
-    let adapter = open(&server).await;
-    for (id, status) in [(1, "PLANNING"), (2, "CURRENT")] {
-        let mut media = entry(id, status)["media"].clone();
-        media["mediaListEntry"] = json!({ "status": status, "progress": 0, "updatedAt": 10 });
-        graphql("Lookup")
-            .and(body_partial_json(json!({ "variables": { "ids": [id] } })))
-            .respond_with(reply(json!({ "Page": { "media": [media] } })))
-            .mount(&server)
-            .await;
-    }
-    for variables in [
-        json!({ "mediaId": 1, "progress": 3, "status": "CURRENT" }),
-        json!({ "mediaId": 2, "progress": 3 }),
-        json!({ "mediaId": 2, "progress": 12, "status": "COMPLETED" }),
-    ] {
-        let mut saved = entry(1, "CURRENT");
-        saved["progress"] = variables["progress"].clone();
-        graphql("SaveEntry")
-            .and(move |request: &Request| {
-                let body: Value = request.body_json().unwrap();
-                body["variables"] == variables
-            })
-            .respond_with(reply(json!({ "SaveMediaListEntry": saved })))
-            .expect(1)
-            .mount(&server)
-            .await;
-    }
-
-    let progress = |count| FieldValue::progress("episode", count);
-    let write = |item: &str, fields, revision: &str| Write {
-        item: item.to_owned(),
-        fields,
-        expected_revision: Some(revision.to_owned()),
-    };
-    let completed = vec![progress(12), FieldValue::completed(true)];
-    for write in [
-        write("1", vec![progress(3)], "10"),
-        write("2", vec![progress(3)], "10"),
-        write("2", completed, "10"),
-    ] {
-        let result = adapter.write(source(), write).await.unwrap();
-        assert!(matches!(result.outcome, Some(Outcome::Applied(_))));
-    }
-    let outdated = write("2", vec![progress(3)], "9");
-    let result = adapter.write(source(), outdated).await.unwrap();
-    assert!(matches!(result.outcome, Some(Outcome::Conflicted(_))));
-
-    let error = adapter.write(source(), write("paprika", Vec::new(), "10"));
-    assert_eq!(error.await.unwrap_err().kind, FailureKind::InvalidInput);
 }

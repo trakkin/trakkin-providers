@@ -1,12 +1,11 @@
-use std::collections::BTreeMap;
+use trakkin_provider_sdk::library::{self, Extent, FieldValue, Key};
 
-use trakkin_provider_sdk::library::{ContentAddress, Extent, FieldValue, Item, Key, State};
-
-use crate::client::Entry;
+use crate::model::{ListEntry, Media as NativeMedia};
 
 pub const KEY_NAMESPACE: &str = "anilist";
 pub const ANILIST: &str = "co.anilist";
 
+pub(crate) const MEDIA_TYPE: &str = "ANIME";
 pub(crate) const PROGRESS_AXIS: &str = "episode";
 
 pub fn reference(id: u32) -> String {
@@ -17,38 +16,53 @@ pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
 }
 
-// An entry appears once for its status and again in every custom list it belongs to.
-pub(crate) fn items(entries: &[Entry]) -> Vec<Item> {
-    let entries: BTreeMap<_, _> = entries
-        .iter()
-        .map(|entry| (entry.media.id, entry))
+pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::Item {
+    let reference = reference(native.id);
+    let title = native
+        .title
+        .as_ref()
+        .and_then(|title| {
+            title
+                .user_preferred
+                .as_ref()
+                .or(title.english.as_ref())
+                .or(title.romaji.as_ref())
+        })
+        .filter(|title| !title.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| format!("AniList {}", native.id));
+    let extents = native
+        .episodes
+        .map(|count| Extent {
+            axis: PROGRESS_AXIS.into(),
+            count,
+        })
+        .into_iter()
         .collect();
-    entries.into_values().map(item).collect()
+    let addresses = vec![
+        library::ContentAddress::reference(&reference),
+        library::ContentAddress::counter(&reference, PROGRESS_AXIS),
+    ];
+    library::Item {
+        key: native.id.to_string(),
+        title,
+        addresses,
+        extents,
+        state: Some(state(entry)),
+        ..Default::default()
+    }
 }
 
-pub(crate) fn item(entry: &Entry) -> Item {
-    let media = &entry.media;
-    let reference = reference(media.id);
-    let completed = matches!(entry.status.as_deref(), Some("COMPLETED" | "REPEATING"));
-    let extent = media.episodes.map(|count| Extent {
-        axis: PROGRESS_AXIS.into(),
-        count,
-    });
-    Item {
-        key: media.id.to_string(),
-        title: media.title.user_preferred.clone(),
-        addresses: vec![
-            ContentAddress::reference(&reference),
-            ContentAddress::counter(&reference, PROGRESS_AXIS),
+fn state(entry: Option<&ListEntry>) -> library::State {
+    let status = entry.and_then(|entry| entry.status.as_deref());
+    let progress = entry.and_then(|entry| entry.progress).unwrap_or_default();
+    library::State {
+        fields: vec![
+            FieldValue::completed(matches!(status, Some("COMPLETED" | "REPEATING"))),
+            FieldValue::progress(PROGRESS_AXIS, progress),
         ],
-        extents: extent.into_iter().collect(),
-        state: Some(State {
-            fields: vec![
-                FieldValue::completed(completed),
-                FieldValue::progress(PROGRESS_AXIS, entry.progress),
-            ],
-            revision: entry.revision(),
-        }),
-        ..Default::default()
+        revision: entry
+            .and_then(|entry| entry.updated_at)
+            .map(|updated_at| updated_at.to_string()),
     }
 }

@@ -1,6 +1,7 @@
 mod configuration;
 mod errors;
 mod library;
+mod write;
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -191,5 +192,32 @@ impl ProviderControl for PlexAdapter {
 impl PlexConnection {
     fn account_key(&self) -> Key {
         mapping::account_key(&self.server.machine_identifier)
+    }
+}
+
+fn next_page_offset(
+    requested_offset: usize,
+    response_offset: usize,
+    returned: usize,
+    total: Option<usize>,
+) -> Option<usize> {
+    if response_offset != requested_offset {
+        return None;
+    }
+    let next = response_offset.checked_add(returned)?;
+    if total.is_some_and(|total| next > total || (returned == 0 && requested_offset < total)) {
+        return None;
+    }
+    Some(next)
+}
+
+fn catalog_paths(section: &LibrarySection) -> Vec<(String, Option<&'static str>)> {
+    let path = format!("/library/sections/{}/all", section.key);
+    match section.media_type.as_str() {
+        "show" => ["2", "3", "4"]
+            .into_iter()
+            .map(|media_type| (path.clone(), Some(media_type)))
+            .collect(),
+        _ => vec![(path, None)],
     }
 }
