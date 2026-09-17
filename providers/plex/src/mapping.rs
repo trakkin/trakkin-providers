@@ -41,14 +41,14 @@ pub fn term(namespace: &str, name: impl Into<String>) -> Term {
     }
 }
 
-pub(crate) fn item(item: &MediaItem, show: Option<&MediaItem>) -> library::Item {
+pub(crate) fn item(item: &MediaItem) -> library::Item {
     let watchable = matches!(item.media_type.as_str(), "movie" | "episode");
     library::Item {
         key: item.rating_key.clone(),
         parent: item.parent_rating_key.clone(),
         title: item.title.clone(),
         order: item.index.into_iter().collect(),
-        addresses: addresses(item, show),
+        addresses: references(item).map(ContentAddress::reference).collect(),
         state: watchable.then(|| library::State {
             fields: vec![FieldValue::completed(
                 item.view_count.is_some_and(|count| count > 0),
@@ -59,23 +59,12 @@ pub(crate) fn item(item: &MediaItem, show: Option<&MediaItem>) -> library::Item 
     }
 }
 
-fn addresses(item: &MediaItem, show: Option<&MediaItem>) -> Vec<ContentAddress> {
-    match (item.media_type.as_str(), item.parent_index, item.index) {
-        ("episode", Some(season), Some(episode)) => show
-            .into_iter()
-            .flat_map(references)
-            .map(|show| format!("{show} :: episode(season={season}, episode={episode})"))
-            .map(ContentAddress::selection)
-            .collect(),
-        _ => references(item).map(ContentAddress::reference).collect(),
-    }
-}
-
-// TMDB and TVDB number films and shows separately.
+// TMDB and TVDB number films, shows and episodes separately.
 fn references(item: &MediaItem) -> impl Iterator<Item = String> + '_ {
     let resources = match item.media_type.as_str() {
         "movie" => Some(("movie", "movie")),
         "show" => Some(("tv", "series")),
+        "episode" => Some(("episode", "episode")),
         _ => None,
     };
     item.guids.iter().filter_map(move |guid| {

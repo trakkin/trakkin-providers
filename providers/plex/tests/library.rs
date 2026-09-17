@@ -93,8 +93,8 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
         (
             "4",
             vec![
-                json!({"ratingKey":"3","type":"episode","title":"First","index":1,"parentIndex":1,"parentRatingKey":"2","grandparentRatingKey":"1","viewCount":1}),
-                json!({"ratingKey":"5","type":"episode","title":"Third","index":3,"parentIndex":1,"parentRatingKey":"2","grandparentRatingKey":"1","viewCount":1}),
+                json!({"ratingKey":"3","type":"episode","title":"First","index":1,"parentRatingKey":"2","viewCount":1,"Guid":[{"id":"tvdb://31"}]}),
+                json!({"ratingKey":"5","type":"episode","title":"Third","index":3,"parentRatingKey":"2","viewCount":1,"Guid":[{"id":"tvdb://33"}]}),
             ],
         ),
     ] {
@@ -108,14 +108,6 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
             .mount(&server)
             .await;
     }
-    Mock::given(method("GET"))
-        .and(path("/library/metadata/1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"MediaContainer":{
-            "Metadata":[{"ratingKey":"1","type":"show","title":"Show","Guid":[{"id":"tvdb://3"}]}]
-        }})))
-        .expect(1)
-        .mount(&server)
-        .await;
     let adapter = open(&server, json!({"key":"1","title":"Shows","type":"show"})).await;
     let source = Key::new("plex", "library:1");
     let shows = adapter.list_items(source.clone(), None, 50).await.unwrap();
@@ -132,9 +124,7 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
     }
     assert_eq!(
         episodes.items[1].addresses,
-        [ContentAddress::selection(
-            "com.thetvdb://series/3 :: episode(season=1, episode=3)"
-        )]
+        [ContentAddress::reference("com.thetvdb://episode/33")]
     );
     assert_eq!(episodes.items[1].order, [3]);
     let fields = &episodes.items[1].state.as_ref().unwrap().fields;

@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{control::async_trait, library::*};
@@ -11,7 +9,7 @@ use super::{
 };
 use crate::{
     mapping,
-    model::{LibrarySection, MediaItem, MetadataContainer},
+    model::{LibrarySection, MetadataContainer},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -88,7 +86,7 @@ impl LibraryProvider for PlexAdapter {
                 "Plex returned an item outside the requested library",
             ));
         }
-        let items = items(&connection, page.metadata).await?;
+        let items = page.metadata.iter().map(mapping::item).collect();
         let done = cursor.path == paths.len();
         Ok(ItemPage {
             items,
@@ -136,39 +134,12 @@ pub(super) async fn get(
         && item.rating_key == key
         && item.library_section_id.as_deref() == Some(section.key.as_str())
     {
-        return Ok(items(connection, response.metadata).await?.pop());
+        return Ok(Some(mapping::item(item)));
     }
     Err(Failure::new(
         FailureKind::InvalidData,
         "Plex did not confirm the item belongs to this library",
     ))
-}
-
-// Plex only sends the external IDs of a show with the show itself, so episodes need another request.
-async fn items(connection: &PlexConnection, metadata: Vec<MediaItem>) -> Result<Vec<Item>> {
-    let keys: BTreeSet<_> = metadata
-        .iter()
-        .filter_map(|item| item.grandparent_rating_key.as_deref())
-        .collect();
-    let shows = if keys.is_empty() {
-        Vec::new()
-    } else {
-        let path = format!("/library/metadata/{}", Vec::from_iter(keys).join(","));
-        let shows: MetadataContainer = connection
-            .client
-            .get_container_with_query(&path, &[("includeGuids", "1")])
-            .await
-            .map_err(native_failure)?;
-        shows.metadata
-    };
-    let items = metadata.iter().map(|item| {
-        let show = item
-            .grandparent_rating_key
-            .as_ref()
-            .and_then(|key| shows.iter().find(|show| show.rating_key == *key));
-        mapping::item(item, show)
-    });
-    Ok(items.collect())
 }
 
 fn valid_key(key: &str) -> bool {
