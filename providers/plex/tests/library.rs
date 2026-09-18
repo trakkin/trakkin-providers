@@ -2,7 +2,7 @@ use serde_json::json;
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
-    library::{ContentAddress, FieldValue, LibraryProvider, Write, write_result},
+    library::{ContentAddress, Field, Item, LibraryProvider, content_address, field, value},
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -44,6 +44,7 @@ async fn open(server: &MockServer, section: serde_json::Value) -> PlexAdapter {
 
 #[tokio::test]
 async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
+    use trakkin_provider_sdk::library::{FieldValue, Write, field, write_result};
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/library/metadata/3"))
@@ -66,10 +67,12 @@ async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
         .await;
     let adapter = open(&server, json!({"key":"1","title":"Films","type":"movie"})).await;
     let source = Key::new("plex", "library:1");
+    let done = FieldValue::new(field::Kind::Completed(()), value::Kind::Flag(true));
     let write = Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
         item: "3".into(),
-        fields: vec![FieldValue::completed(true)],
-        expected_revision: None,
+        fields: vec![done],
+        ..Default::default()
     };
     let batch = adapter.write(source, vec![write]).await.unwrap();
     assert!(matches!(
@@ -119,14 +122,64 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
         .list_items(source.clone(), seasons.cursor, 50)
         .await
         .unwrap();
-    for items in [&shows.items, &seasons.items] {
-        assert_eq!(items[0].state, None);
+    let profile = adapter.describe(source.clone()).await.unwrap();
+    assert_eq!(profile.capability_profiles.len(), 2);
+    assert_eq!(
+        shows.items[0].capability_profile,
+        seasons.items[0].capability_profile
+    );
+    assert_ne!(
+        shows.items[0].capability_profile,
+        episodes.items[0].capability_profile
+    );
+    for (item, playable) in [
+        (&shows.items[0], false),
+        (&seasons.items[0], false),
+        (&episodes.items[0], true),
+    ] {
+        let capabilities = profile
+            .capability_profiles
+            .iter()
+            .find(|p| p.id == item.capability_profile)
+            .unwrap();
+        let completed = Some(Field::new(field::Kind::Completed(())));
+        assert_eq!(
+            capabilities.fields.iter().any(|f| f.field == completed),
+            playable
+        );
     }
     assert_eq!(
         episodes.items[1].addresses,
-        [ContentAddress::reference("com.thetvdb://episode/33")]
+        [
+            ContentAddress::reference("dev.trakkin.plex://server/example/item/5"),
+            ContentAddress::selection(
+                "\"dev.trakkin.plex://server/example/item/2\" :: episode(episode=3)"
+            ),
+        ]
     );
+    assert_eq!(alternates(&episodes.items[1]), ["com.thetvdb://episode/33"]);
     assert_eq!(episodes.items[1].order, [3]);
-    let fields = &episodes.items[1].state.as_ref().unwrap().fields;
-    assert_eq!(*fields, [FieldValue::completed(true)]);
+    assert!(
+        episodes.items[1]
+            .state
+            .as_ref()
+            .unwrap()
+            .fields
+            .iter()
+            .any(|field| field
+                .value
+                .as_ref()
+                .is_some_and(|value| value.kind == Some(value::Kind::Flag(true))))
+    );
+}
+
+fn alternates(item: &Item) -> Vec<&str> {
+    use content_address::Location;
+    item.alternates
+        .iter()
+        .filter_map(|address| match &address.location {
+            Some(Location::Reference(text) | Location::Selection(text)) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }

@@ -1,13 +1,19 @@
+use std::collections::BTreeSet;
+
+use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{
+    NativeRef,
     control::model::{Key, Term},
-    library::{self, ContentAddress, FieldValue},
+    library::{self, ContentAddress, Observation, content_address::Location, field, value},
 };
 
-use crate::model::MediaItem;
+use crate::{capabilities::Capabilities, model::MediaItem};
 
 pub const KEY_NAMESPACE: &str = "plex";
 pub const MEDIA_NAMESPACE: &str = "dev.trakkin.media";
 
+pub const LOCAL_NAMESPACE: &str = "dev.trakkin.plex";
+pub const PLEX_REFERENCE_NAMESPACE: &str = "tv.plex";
 pub const IMDB_REFERENCE_NAMESPACE: &str = "com.imdb";
 pub const TMDB_REFERENCE_NAMESPACE: &str = "org.themoviedb";
 pub const TVDB_REFERENCE_NAMESPACE: &str = "com.thetvdb";
@@ -41,39 +47,349 @@ pub fn term(namespace: &str, name: impl Into<String>) -> Term {
     }
 }
 
-pub(crate) fn item(item: &MediaItem) -> library::Item {
-    let watchable = matches!(item.media_type.as_str(), "movie" | "episode");
+pub(crate) fn item(item: &MediaItem, server: &str) -> library::Item {
+    let addresses = addresses(item, server);
+    let alternates = alternates(item);
+    let capabilities = Capabilities::for_item(&item.media_type);
+    let state = state(item, addresses.iter().chain(&alternates), capabilities);
     library::Item {
         key: item.rating_key.clone(),
         parent: item.parent_rating_key.clone(),
-        title: item.title.clone(),
-        order: item.index.into_iter().collect(),
-        addresses: references(item).map(ContentAddress::reference).collect(),
-        state: watchable.then(|| library::State {
-            fields: vec![FieldValue::completed(
-                item.view_count.is_some_and(|count| count > 0),
-            )],
-            revision: None,
-        }),
+        capability_profile: capabilities.id().into(),
+        title: display_name(item),
+        order: order(item),
+        addresses,
+        alternates,
+        state: Some(state),
         ..Default::default()
     }
 }
 
-// TMDB and TVDB number films, shows and episodes separately.
-fn references(item: &MediaItem) -> impl Iterator<Item = String> + '_ {
-    let resources = match item.media_type.as_str() {
-        "movie" => Some(("movie", "movie")),
-        "show" => Some(("tv", "series")),
-        "episode" => Some(("episode", "episode")),
-        _ => None,
+fn state<'a>(
+    item: &MediaItem,
+    addresses: impl Iterator<Item = &'a ContentAddress>,
+    capabilities: Capabilities,
+) -> library::State {
+    let mut fields = Vec::new();
+    if capabilities.tracks_plays()
+        && let Some(count) = item.view_count.and_then(|count| u32::try_from(count).ok())
+    {
+        fields.push(Observation::new(
+            field::Kind::Completed(()),
+            value::Kind::Flag(count > 0),
+        ));
+    }
+    library::State {
+        tracked: true,
+        fields,
+        revision: Some(provider_revision(item, addresses)),
+    }
+}
+
+fn addresses(item: &MediaItem, server: &str) -> Vec<ContentAddress> {
+    let mut addresses = vec![ContentAddress::reference(reference(
+        server,
+        &item.rating_key,
+    ))];
+    if let ("episode", Some(parent), Some(index)) = (
+        item.media_type.as_str(),
+        &item.parent_rating_key,
+        item.index,
+    ) && index >= 0
+    {
+        let parent =
+            serde_json::to_string(&reference(server, parent)).expect("a reference is serializable");
+        addresses.push(ContentAddress::selection(format!(
+            "{parent} :: episode(episode={index})"
+        )));
+    }
+    addresses
+}
+
+fn alternates(item: &MediaItem) -> Vec<ContentAddress> {
+    let primary = item
+        .guid
+        .as_deref()
+        .and_then(|guid| mapping_unit(guid, &item.media_type));
+    let mut references = alternate_ids(item)
+        .chain(primary.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    references.sort_by_key(|reference| {
+        let namespace = reference.split_once("://").map_or("", |(ns, _)| ns);
+        (
+            namespace == PLEX_REFERENCE_NAMESPACE,
+            primary.as_ref() != Some(reference),
+            precedence(namespace, &item.media_type),
+        )
+    });
+    references
+        .into_iter()
+        .map(ContentAddress::reference)
+        .collect()
+}
+
+fn precedence(namespace: &str, media_type: &str) -> usize {
+    let order: &[&str] = match media_type {
+        "movie" => &[
+            TMDB_REFERENCE_NAMESPACE,
+            IMDB_REFERENCE_NAMESPACE,
+            TVDB_REFERENCE_NAMESPACE,
+        ],
+        _ => &[
+            TMDB_REFERENCE_NAMESPACE,
+            TVDB_REFERENCE_NAMESPACE,
+            IMDB_REFERENCE_NAMESPACE,
+        ],
     };
-    item.guids.iter().filter_map(move |guid| {
-        let (tmdb, tvdb) = resources?;
-        match guid.id.split_once("://")? {
-            ("imdb", id) => Some(format!("{IMDB_REFERENCE_NAMESPACE}://title/{id}")),
-            ("tmdb", id) => Some(format!("{TMDB_REFERENCE_NAMESPACE}://{tmdb}/{id}")),
-            ("tvdb", id) => Some(format!("{TVDB_REFERENCE_NAMESPACE}://{tvdb}/{id}")),
-            _ => None,
+    order
+        .iter()
+        .position(|candidate| *candidate == namespace)
+        .unwrap_or(order.len())
+}
+
+fn alternate_ids(item: &MediaItem) -> impl Iterator<Item = String> + '_ {
+    item.guids
+        .iter()
+        .filter_map(|guid| mapping_unit(&guid.id, &item.media_type))
+}
+
+pub fn reference(server: &str, native: &str) -> String {
+    format!("{LOCAL_NAMESPACE}://server/{server}/item/{native}")
+}
+
+pub fn order(item: &MediaItem) -> Vec<i64> {
+    item.index.filter(|index| *index >= 0).into_iter().collect()
+}
+
+pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
+    let (scheme, identifier) = guid.split_once("://")?;
+    if identifier.is_empty() {
+        return None;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let (namespace, value) = match scheme.as_str() {
+        // Only the connected server and rating key can establish a local address.
+        LOCAL_NAMESPACE => return None,
+        "plex" | PLEX_REFERENCE_NAMESPACE => {
+            let (kind, key) = identifier.split_once('/')?;
+            if kind != media_type || key.is_empty() || key.contains('/') {
+                return None;
+            }
+            (PLEX_REFERENCE_NAMESPACE.to_owned(), identifier.to_owned())
         }
-    })
+        "imdb" => (
+            IMDB_REFERENCE_NAMESPACE.to_owned(),
+            format!("{}/{}", imdb_resource(identifier)?, identifier),
+        ),
+        "tmdb" => (
+            TMDB_REFERENCE_NAMESPACE.to_owned(),
+            format!(
+                "{}/{}",
+                video_resource(media_type, "tv")?,
+                numeric_identifier(identifier)?
+            ),
+        ),
+        "tvdb" => (
+            TVDB_REFERENCE_NAMESPACE.to_owned(),
+            format!(
+                "{}/{}",
+                video_resource(media_type, "series")?,
+                numeric_identifier(identifier)?
+            ),
+        ),
+        _ if reverse_dns_guid_scheme(&scheme) => {
+            match scheme.as_str() {
+                TMDB_REFERENCE_NAMESPACE | TVDB_REFERENCE_NAMESPACE => {
+                    let (resource, id) = identifier.split_once('/')?;
+                    let hierarchy = if scheme == TMDB_REFERENCE_NAMESPACE {
+                        "tv"
+                    } else {
+                        "series"
+                    };
+                    if video_resource(media_type, hierarchy)? != resource
+                        || numeric_identifier(id).is_none()
+                    {
+                        return None;
+                    }
+                }
+                IMDB_REFERENCE_NAMESPACE => {
+                    let (resource, id) = identifier.split_once('/')?;
+                    if imdb_resource(id)? != resource {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+            (scheme, identifier.to_owned())
+        }
+        _ => return None,
+    };
+    let reference = format!("{namespace}://{value}");
+    NativeRef::is_valid(&reference).then_some(reference)
+}
+
+fn numeric_identifier(text: &str) -> Option<u64> {
+    let id: u64 = text.parse().ok()?;
+    (id > 0 && id.to_string() == text).then_some(id)
+}
+
+fn imdb_resource(identifier: &str) -> Option<&'static str> {
+    let digits = identifier.get(2..)?;
+    if !(7..=24).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    match identifier.get(..2)? {
+        "tt" => Some("title"),
+        "nm" => Some("name"),
+        "co" => Some("company"),
+        _ => None,
+    }
+}
+
+fn video_resource<'a>(media_type: &'a str, series: &'a str) -> Option<&'a str> {
+    match media_type {
+        "show" => Some(series),
+        "movie" | "season" | "episode" | "person" => Some(media_type),
+        _ => None,
+    }
+}
+
+fn reverse_dns_guid_scheme(scheme: &str) -> bool {
+    scheme.contains('.')
+        && scheme.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+}
+
+fn provider_revision<'a>(
+    item: &MediaItem,
+    addresses: impl Iterator<Item = &'a ContentAddress>,
+) -> String {
+    let mut hash = Sha256::new();
+    for value in [
+        item.updated_at,
+        item.last_viewed_at,
+        item.view_count,
+        item.view_offset,
+    ] {
+        hash.update([u8::from(value.is_some())]);
+        if let Some(value) = value {
+            hash.update(value.to_le_bytes());
+        }
+    }
+    for address in addresses {
+        let (tag, text) = match &address.location {
+            Some(Location::Reference(text)) => (1, text),
+            Some(Location::Selection(text)) => (2, text),
+            _ => continue,
+        };
+        hash.update([tag]);
+        hash.update(text.len().to_le_bytes());
+        hash.update(text.as_bytes());
+    }
+    hex::encode(hash.finalize())
+}
+
+fn display_name(item: &MediaItem) -> String {
+    let rating_key = display_part(&item.rating_key).unwrap_or_else(|| "unknown".to_owned());
+    let title =
+        display_part(&item.title).unwrap_or_else(|| format!("Untitled Plex item {rating_key}"));
+    let mut parts = Vec::with_capacity(3);
+    if let Some(grandparent) = item.grandparent_title.as_deref().and_then(display_part) {
+        parts.push(grandparent);
+    }
+    if let Some(parent) = item.parent_title.as_deref().and_then(display_part) {
+        parts.push(parent);
+    }
+    parts.push(title);
+    parts.join(" - ")
+}
+
+fn display_part(value: &str) -> Option<String> {
+    let normalized = value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    let normalized = normalized.trim();
+    (!normalized.is_empty()).then(|| normalized.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn media(media_type: &str, guid: &str, ids: &[&str]) -> MediaItem {
+        serde_json::from_value(serde_json::json!({
+            "ratingKey": "1", "type": media_type, "title": "Title", "guid": guid,
+            "Guid": ids.iter().map(|id| serde_json::json!({"id": id})).collect::<Vec<_>>()
+        }))
+        .unwrap()
+    }
+
+    fn locations(item: &MediaItem) -> Vec<String> {
+        alternates(item)
+            .into_iter()
+            .filter_map(|address| match address.location? {
+                Location::Reference(text) | Location::Selection(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_server_supplies_addresses() {
+        let native = media(
+            "movie",
+            "dev.trakkin.plex://server/other/item/2",
+            &["tmdb://12", "tmdb://12"],
+        );
+        assert_eq!(
+            addresses(&native, "home"),
+            [ContentAddress::reference(reference("home", "1"))]
+        );
+        assert_eq!(locations(&native), ["org.themoviedb://movie/12"]);
+    }
+
+    #[test]
+    fn identifiers_rank_by_precedence_with_plex_last() {
+        let ids = [
+            "tvdb://7",
+            "imdb://tt0012345",
+            "tmdb://12",
+            "com.example.agent://movie/9",
+        ];
+        assert_eq!(
+            locations(&media("movie", "plex://movie/abc", &ids)),
+            [
+                "org.themoviedb://movie/12",
+                "com.imdb://title/tt0012345",
+                "com.thetvdb://movie/7",
+                "com.example.agent://movie/9",
+                "tv.plex://movie/abc",
+            ]
+        );
+    }
+
+    #[test]
+    fn losing_a_confirmed_zero_play_count_changes_the_write_revision() {
+        let mut native = media("movie", "plex://movie/abc", &[]);
+        let revision = |native: &MediaItem| item(native, "home").state.unwrap().revision;
+        native.view_count = Some(0);
+        let unwatched = revision(&native);
+        native.view_count = None;
+        assert_ne!(unwatched, revision(&native));
+    }
 }

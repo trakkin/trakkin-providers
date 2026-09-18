@@ -1,4 +1,5 @@
-use trakkin_provider_sdk::library::{self, Extent, FieldValue, Key};
+use sha2::{Digest, Sha256};
+use trakkin_provider_sdk::library::{self, Extent, Key, field, value};
 
 use crate::model::{ListEntry, Media as NativeMedia};
 
@@ -6,6 +7,7 @@ pub const KEY_NAMESPACE: &str = "anilist";
 pub const ANILIST: &str = "co.anilist";
 
 pub(crate) const MEDIA_TYPE: &str = "ANIME";
+pub(crate) const CAPABILITY_PROFILE: &str = "episode-progress";
 pub(crate) const PROGRESS_AXIS: &str = "episode";
 
 pub fn reference(id: u32) -> String {
@@ -14,6 +16,12 @@ pub fn reference(id: u32) -> String {
 
 pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
+}
+
+fn finalized_extent(native: &NativeMedia) -> Option<u32> {
+    native
+        .episodes
+        .filter(|&count| count > 0 && native.status.as_deref() == Some("FINISHED"))
 }
 
 pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::Item {
@@ -31,20 +39,23 @@ pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::
         .filter(|title| !title.trim().is_empty())
         .cloned()
         .unwrap_or_else(|| format!("AniList {}", native.id));
-    let extents = native
-        .episodes
+    let finalized = finalized_extent(native);
+    let extents = finalized
+        .or(entry.and_then(|entry| entry.progress))
         .map(|count| Extent {
             axis: PROGRESS_AXIS.into(),
             count,
+            complete: finalized.is_some(),
         })
         .into_iter()
         .collect();
     let addresses = vec![
         library::ContentAddress::reference(&reference),
-        library::ContentAddress::counter(&reference, PROGRESS_AXIS),
+        library::ContentAddress::counter(&reference, PROGRESS_AXIS, PROGRESS_AXIS),
     ];
     library::Item {
         key: native.id.to_string(),
+        capability_profile: CAPABILITY_PROFILE.into(),
         title,
         addresses,
         extents,
@@ -54,15 +65,33 @@ pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::
 }
 
 fn state(entry: Option<&ListEntry>) -> library::State {
-    let status = entry.and_then(|entry| entry.status.as_deref());
-    let progress = entry.and_then(|entry| entry.progress).unwrap_or_default();
+    use library::Observation;
+    let Some(entry) = entry else {
+        return library::State {
+            revision: Some("absent".into()),
+            ..Default::default()
+        };
+    };
+    let mut fields = Vec::new();
+    if let Some(progress) = entry.progress {
+        fields.push(Observation::new(
+            field::Kind::Progress(PROGRESS_AXIS.into()),
+            value::Kind::Count(progress),
+        ));
+    }
+    if let Some(status) = entry.status.as_deref() {
+        fields.push(Observation::new(
+            field::Kind::Completed(()),
+            value::Kind::Flag(matches!(status, "COMPLETED" | "REPEATING")),
+        ));
+    }
+    let revision = hex::encode(Sha256::digest(
+        serde_json::to_vec(&(entry.id, entry.progress, &entry.status, entry.updated_at))
+            .expect("native state serializes"),
+    ));
     library::State {
-        fields: vec![
-            FieldValue::completed(matches!(status, Some("COMPLETED" | "REPEATING"))),
-            FieldValue::progress(PROGRESS_AXIS, progress),
-        ],
-        revision: entry
-            .and_then(|entry| entry.updated_at)
-            .map(|updated_at| updated_at.to_string()),
+        tracked: true,
+        revision: Some(revision),
+        fields,
     }
 }

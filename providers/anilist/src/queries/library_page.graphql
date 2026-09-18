@@ -13,6 +13,7 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
           id
           type
           episodes
+          status
           title {
             userPreferred
             romaji

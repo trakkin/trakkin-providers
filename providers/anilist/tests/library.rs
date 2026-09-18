@@ -3,7 +3,8 @@ use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
     library::{
-        ContentAddress, FieldValue, LibraryProvider, Write, content_address, write_result::Outcome,
+        ContentAddress, FieldValue, LibraryProvider, Observation, Operation, Write,
+        content_address, field, value, write_result::Outcome,
     },
 };
 use wiremock::{
@@ -33,10 +34,10 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
             "LibraryPage",
             json!({"MediaListCollection":{"hasNextChunk":false,"lists":[{"entries":[{
                 "id":10,"userId":20,"mediaId":30,"progress":5,"status":"CURRENT",
-                "media":{"id":30,"type":"ANIME","episodes":12,"title":{"userPreferred":"Tracked"}}
+                "media":{"id":30,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Tracked"}}
             },{
                 "id":11,"userId":20,"mediaId":32,"progress":2,"status":"REPEATING",
-                "media":{"id":32,"type":"ANIME","episodes":12,"title":{"userPreferred":"Repeating"}}
+                "media":{"id":32,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Repeating"}}
             }]}]}}),
         ),
         (
@@ -52,15 +53,31 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
     }
     let adapter = open(&server).await;
     let source = Key::new("anilist", "anime:20");
+    let profile = adapter.describe(source.clone()).await.unwrap();
+    let capabilities = &profile.capability_profiles[0];
     let page = adapter.list_items(source.clone(), None, 50).await.unwrap();
-    assert_eq!(page.items[0].extents[0].count, 12);
-    let fields = &page.items[0].state.as_ref().unwrap().fields;
-    assert!(fields.contains(&FieldValue::progress("episode", 5)));
     assert!(
-        page.items[0]
-            .addresses
-            .contains(&ContentAddress::counter("co.anilist://media/30", "episode"))
+        page.items
+            .iter()
+            .all(|item| item.capability_profile == capabilities.id)
     );
+    assert_eq!(profile.identity_namespaces, ["co.anilist"]);
+    assert_eq!(page.items[0].extents[0].count, 12);
+    assert!(page.items[0].extents[0].complete);
+    let state = page.items[0].state.as_ref().unwrap();
+    assert!(state.tracked);
+    assert!(state.fields.iter().any(|field| {
+        field.changed_at.is_none()
+            && field
+                .value
+                .as_ref()
+                .is_some_and(|value| value.kind == Some(value::Kind::Count(5)))
+    }));
+    assert!(page.items[0].addresses.contains(&ContentAddress::counter(
+        "co.anilist://media/30",
+        "episode",
+        "episode"
+    )));
     let repeating = &page.items[1];
     assert!(
         repeating
@@ -72,23 +89,34 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
         Some(content_address::Location::Counter(_))
     )));
     let fields = &repeating.state.as_ref().unwrap().fields;
-    assert!(fields.contains(&FieldValue::progress("episode", 2)));
-    assert!(fields.contains(&FieldValue::completed(true)));
+    assert!(fields.contains(&Observation::new(
+        field::Kind::Progress("episode".into()),
+        value::Kind::Count(2)
+    )));
+    assert!(fields.contains(&Observation::new(
+        field::Kind::Completed(()),
+        value::Kind::Flag(true)
+    )));
     let matched = adapter
         .lookup(source, vec!["co.anilist://media/31".into()])
         .await
         .unwrap();
     let target = &matched.matches[0].items[0];
-    assert_eq!(target.title, "Untracked");
-    assert_eq!(target.state.as_ref().unwrap().revision, None);
+    assert_eq!(target.capability_profile, capabilities.id);
+    assert!(!target.state.as_ref().unwrap().tracked);
 }
 
 #[tokio::test]
 async fn progress_moves_a_planned_title_to_watching() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;
-    let progress = |count| FieldValue::progress("episode", count);
-    let completed = FieldValue::completed(true);
+    let progress = |count| {
+        FieldValue::new(
+            field::Kind::Progress("episode".into()),
+            value::Kind::Count(count),
+        )
+    };
+    let completed = FieldValue::new(field::Kind::Completed(()), value::Kind::Flag(true));
     for (id, status, fields, saved) in [
         (
             1,
@@ -109,12 +137,12 @@ async fn progress_moves_a_planned_title_to_watching() {
             json!({"id":13,"progress":12,"status":"COMPLETED"}),
         ),
     ] {
-        let mut entry = json!({"id":10 + id,"userId":20,"mediaId":id,"progress":0,"status":status,"updatedAt":7});
+        let mut entry = json!({"id":10 + id,"userId":20,"mediaId":id,"progress":0,"status":status});
         graphql("ResolveMedia")
             .and(variables(json!({"id": id})))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!({"data":{"Media":{
-                    "id":id,"type":"ANIME","episodes":12,"mediaListEntry":entry
+                    "id":id,"type":"ANIME","status":"FINISHED","episodes":12,"mediaListEntry":entry
                 }}})),
             )
             .expect(1)
@@ -133,8 +161,9 @@ async fn progress_moves_a_planned_title_to_watching() {
             .await;
         let write = Write {
             item: id.to_string(),
+            operation: Operation::Update as i32,
             fields,
-            expected_revision: Some("7".into()),
+            ..Default::default()
         };
         let result = adapter
             .write(Key::new("anilist", "anime:20"), vec![write])

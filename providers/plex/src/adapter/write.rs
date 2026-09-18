@@ -2,7 +2,7 @@ use reqwest::Method;
 use trakkin_provider_sdk::library::*;
 
 use super::{PlexConnection, errors::native_failure, library::get};
-use crate::model::LibrarySection;
+use crate::{capabilities::Capabilities, model::LibrarySection};
 
 const LIBRARY: &str = "com.plexapp.plugins.library";
 
@@ -23,16 +23,27 @@ async fn execute(
     section: &LibrarySection,
     write: Write,
 ) -> Result<WriteResult> {
+    if write.operation() != Operation::Update {
+        return Err(Failure::unsupported());
+    }
     let current = get(connection, section, &write.item)
         .await?
         .ok_or_else(|| Failure::invalid("Plex item no longer exists"))?;
-    let state = current.state.as_ref().ok_or_else(Failure::unsupported)?;
+    let state = current.state.as_ref().expect("Plex items carry state");
+    if let Some(revision) = &write.expected_revision
+        && Some(revision) != state.revision.as_ref()
+    {
+        return Ok(WriteResult::conflicted(current));
+    }
+    let capabilities = Capabilities::for_section(&section.media_type)
+        .find(|caps| caps.id() == current.capability_profile)
+        .ok_or_else(Failure::unsupported)?;
     let mut requests = Vec::new();
     for field in &write.fields {
-        if state.fields.contains(field) {
+        if state.fields.iter().any(|old| old.confirms(field)) {
             continue;
         }
-        requests.push(request(field)?);
+        requests.push(request(capabilities, field)?);
     }
     if requests.is_empty() {
         return Ok(WriteResult::unchanged(current));
@@ -60,15 +71,19 @@ async fn execute(
     })
 }
 
-fn request(field: &FieldValue) -> Result<&'static str> {
+fn request(capabilities: Capabilities, field: &FieldValue) -> Result<&'static str> {
     let kind = field.field.as_ref().and_then(|field| field.kind.as_ref());
     let value = field.value.as_ref().and_then(|value| value.kind.as_ref());
     match (kind, value) {
-        (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched))) => Ok(if *watched {
-            "/:/scrobble"
-        } else {
-            "/:/unscrobble"
-        }),
+        (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched)))
+            if capabilities.tracks_plays() =>
+        {
+            Ok(if *watched {
+                "/:/scrobble"
+            } else {
+                "/:/unscrobble"
+            })
+        }
         _ => Err(Failure::unsupported()),
     }
 }

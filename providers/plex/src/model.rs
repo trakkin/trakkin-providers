@@ -63,11 +63,17 @@ pub struct MediaItem {
     #[serde(default)]
     pub key: String,
     pub parent_rating_key: Option<String>,
+    pub guid: Option<String>,
     #[serde(rename = "type")]
     pub media_type: String,
     pub title: String,
+    pub parent_title: Option<String>,
+    pub grandparent_title: Option<String>,
+    pub updated_at: Option<i64>,
     pub index: Option<i64>,
     pub view_count: Option<i64>,
+    pub view_offset: Option<i64>,
+    pub last_viewed_at: Option<i64>,
     #[serde(rename = "Guid", default)]
     pub guids: Vec<PlexGuid>,
 }

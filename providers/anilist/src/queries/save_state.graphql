@@ -10,6 +10,7 @@ mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $status: MediaListSt
       id
       type
       episodes
+      status
       title {
         userPreferred
         romaji

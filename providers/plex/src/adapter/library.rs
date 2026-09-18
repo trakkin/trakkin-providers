@@ -8,8 +8,9 @@ use super::{
     next_page_offset,
 };
 use crate::{
+    capabilities::Capabilities,
     mapping,
-    model::{LibrarySection, MetadataContainer},
+    model::{LibrarySection, MediaItem, MetadataContainer},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -22,6 +23,26 @@ struct Cursor {
 
 #[async_trait]
 impl LibraryProvider for PlexAdapter {
+    async fn describe(&self, source: Key) -> Result<Profile> {
+        let connection = self.connection().await?;
+        let section = Self::resolve_source_section(&connection, &source)
+            .await
+            .map_err(source_failure)?;
+        Ok(Profile {
+            identity_namespaces: vec![mapping::LOCAL_NAMESPACE.into()],
+            capability_profiles: Capabilities::for_section(&section.media_type)
+                .map(Capabilities::profile)
+                .collect(),
+            maximum_writes: 1,
+            mutation: Some(MutationContract {
+                checks_revision: true,
+                atomic: false,
+                deduplicates_operations: false,
+            }),
+            ..Default::default()
+        })
+    }
+
     async fn list_items(
         &self,
         source: Key,
@@ -76,6 +97,7 @@ impl LibraryProvider for PlexAdapter {
         }
         if page.metadata.iter().any(|item| {
             !valid_key(&item.rating_key)
+                || !supports_item(&section, item)
                 || item
                     .library_section_id
                     .as_ref()
@@ -86,7 +108,12 @@ impl LibraryProvider for PlexAdapter {
                 "Plex returned an item outside the requested library",
             ));
         }
-        let items = page.metadata.iter().map(mapping::item).collect();
+        let server = &connection.server.machine_identifier;
+        let items = page
+            .metadata
+            .iter()
+            .map(|item| mapping::item(item, server))
+            .collect();
         let done = cursor.path == paths.len();
         Ok(ItemPage {
             items,
@@ -132,14 +159,24 @@ pub(super) async fn get(
     };
     if let [item] = response.metadata.as_slice()
         && item.rating_key == key
+        && supports_item(section, item)
         && item.library_section_id.as_deref() == Some(section.key.as_str())
     {
-        return Ok(Some(mapping::item(item)));
+        return Ok(Some(mapping::item(
+            item,
+            &connection.server.machine_identifier,
+        )));
     }
     Err(Failure::new(
         FailureKind::InvalidData,
         "Plex did not confirm the item belongs to this library",
     ))
+}
+
+fn supports_item(section: &LibrarySection, item: &MediaItem) -> bool {
+    let capabilities = Capabilities::for_item(&item.media_type);
+    !item.media_type.trim().is_empty()
+        && Capabilities::for_section(&section.media_type).any(|profile| profile == capabilities)
 }
 
 fn valid_key(key: &str) -> bool {

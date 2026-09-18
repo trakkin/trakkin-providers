@@ -3,6 +3,7 @@ query ResolveMedia($id: Int!) {
     id
     type
     episodes
+    status
     title {
       userPreferred
       romaji

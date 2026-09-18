@@ -3,7 +3,7 @@ use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{AniListAdapter, Session, errors::native_failure, library_key};
 use crate::{
-    mapping::{self, ANILIST, MEDIA_TYPE},
+    mapping::{self, ANILIST, CAPABILITY_PROFILE, MEDIA_TYPE, PROGRESS_AXIS},
     model::ListEntry,
 };
 
@@ -29,6 +29,33 @@ impl AniListAdapter {
 
 #[async_trait]
 impl LibraryProvider for AniListAdapter {
+    async fn describe(&self, source: Key) -> Result<Profile> {
+        use field::Kind::*;
+        self.source(&source).await?;
+        let fields = [Progress(PROGRESS_AXIS.into()), Completed(())]
+            .into_iter()
+            .map(|kind| FieldProfile {
+                field: Some(Field::new(kind)),
+                writable: true,
+            })
+            .collect();
+        Ok(Profile {
+            capability_profiles: vec![CapabilityProfile {
+                id: CAPABILITY_PROFILE.into(),
+                fields,
+                creatable: true,
+            }],
+            lookup_namespaces: vec![ANILIST.into()],
+            identity_namespaces: vec![ANILIST.into()],
+            maximum_writes: 1,
+            mutation: Some(MutationContract {
+                checks_revision: true,
+                atomic: false,
+                deduplicates_operations: false,
+            }),
+        })
+    }
+
     async fn list_items(
         &self,
         source: Key,

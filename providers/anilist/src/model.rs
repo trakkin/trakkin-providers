@@ -25,6 +25,7 @@ pub struct Media {
     #[serde(rename = "type")]
     pub media_type: Option<String>,
     pub episodes: Option<u32>,
+    pub status: Option<String>,
     pub title: Option<Title>,
 }
 

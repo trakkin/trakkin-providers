@@ -182,7 +182,6 @@ impl ProviderControl for PlexAdapter {
         Ok(DiscoverSourcesResult {
             sources: sections
                 .into_iter()
-                .filter(|section| matches!(section.media_type.as_str(), "movie" | "show"))
                 .map(|section| Self::source_snapshot(&connection, section))
                 .collect(),
         })

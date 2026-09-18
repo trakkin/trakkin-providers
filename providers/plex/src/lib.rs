@@ -1,4 +1,5 @@
 mod adapter;
+mod capabilities;
 pub mod client;
 pub mod mapping;
 pub mod model;

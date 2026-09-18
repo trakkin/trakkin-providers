@@ -26,8 +26,16 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
         .ok_or_else(|| Failure::invalid("unknown AniList item"))?;
     let before = mapping::item(&native, entry.as_ref());
     let state = before.state.as_ref().expect("AniList items carry state");
-    if write.expected_revision != state.revision {
+    if let Some(revision) = &write.expected_revision
+        && Some(revision) != state.revision.as_ref()
+    {
         return Ok(WriteResult::conflicted(before));
+    }
+    if entry.is_some() && write.operation() == Operation::Create {
+        return Ok(WriteResult::conflicted(before));
+    }
+    if entry.is_none() && write.operation() != Operation::Create {
+        return Err(Failure::invalid("entry creation was not requested"));
     }
     let mut variables = variables(&before, &write.fields)?;
     if variables.is_empty() && entry.is_some() {
@@ -79,16 +87,16 @@ fn variables(item: &Item, fields: &[FieldValue]) -> Result<Map<String, Json>> {
     let state = item.state.as_ref().expect("AniList items carry state");
     let mut variables = Map::new();
     for field in fields {
-        if state.fields.contains(field) {
+        if state.fields.iter().any(|old| old.confirms(field)) {
             continue;
         }
-        let (key, value) = variable(field)?;
+        let (key, value) = variable(item, field)?;
         variables.insert(key.into(), value);
     }
     Ok(variables)
 }
 
-fn variable(value: &FieldValue) -> Result<(&'static str, Json)> {
+fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
     use field::Kind as Field;
     use value::Kind as Value;
     let field = value.field.as_ref().and_then(|field| field.kind.as_ref());
@@ -97,6 +105,15 @@ fn variable(value: &FieldValue) -> Result<(&'static str, Json)> {
         (Some(Field::Progress(axis)), Some(Value::Count(count)))
             if axis == PROGRESS_AXIS && *count <= i32::MAX as u32 =>
         {
+            if item
+                .extents
+                .iter()
+                .any(|extent| extent.complete && *count > extent.count)
+            {
+                return Err(Failure::invalid(
+                    "progress exceeds AniList's finalized extent",
+                ));
+            }
             Ok(("progress", json!(count)))
         }
         (Some(Field::Completed(())), Some(Value::Flag(true))) => Ok(("status", json!("COMPLETED"))),
