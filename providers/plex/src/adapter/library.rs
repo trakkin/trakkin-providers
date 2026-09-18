@@ -19,6 +19,7 @@ struct Cursor {
     section: String,
     path: usize,
     offset: usize,
+    complete: bool,
 }
 
 #[async_trait]
@@ -69,6 +70,7 @@ impl LibraryProvider for PlexAdapter {
                 section: section.key.clone(),
                 path: 0,
                 offset: 0,
+                complete: true,
             });
         let paths = catalog_paths(&section);
         if cursor.account != account || cursor.section != section.key || cursor.path >= paths.len()
@@ -90,6 +92,7 @@ impl LibraryProvider for PlexAdapter {
             .filter(|_| returned <= limit)
             .ok_or_else(|| Failure::new(FailureKind::InvalidData, "invalid Plex page bounds"))?;
         if returned == 0 || page.total_size.is_some_and(|total| next >= total) {
+            cursor.complete &= page.total_size.is_some();
             cursor.path += 1;
             cursor.offset = 0;
         } else {
@@ -117,8 +120,26 @@ impl LibraryProvider for PlexAdapter {
         let done = cursor.path == paths.len();
         Ok(ItemPage {
             items,
+            complete: done && cursor.complete,
             cursor: (!done).then(|| serde_json::to_string(&cursor).expect("cursor serializes")),
         })
+    }
+
+    async fn get_items(&self, source: Key, keys: Vec<String>) -> Result<Items> {
+        let connection = self.connection().await?;
+        let section = Self::resolve_source_section(&connection, &source)
+            .await
+            .map_err(source_failure)?;
+        let mut items = Vec::with_capacity(keys.len());
+        for key in keys {
+            let result = match get(&connection, &section, &key).await {
+                Ok(Some(item)) => ItemResult::found(item),
+                Ok(None) => ItemResult::absent(key),
+                Err(failure) => ItemResult::unavailable(key, failure),
+            };
+            items.push(result);
+        }
+        Ok(Items { items })
     }
 
     async fn write(&self, source: Key, writes: Vec<Write>) -> Result<Writes> {

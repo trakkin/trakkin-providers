@@ -87,8 +87,23 @@ impl LibraryProvider for AniListAdapter {
         let items = entries.iter().map(item).collect::<Result<_>>()?;
         Ok(ItemPage {
             items,
+            complete: !more,
             cursor: more.then(|| serde_json::to_string(&cursor).expect("cursor serializes")),
         })
+    }
+
+    async fn get_items(&self, source: Key, keys: Vec<String>) -> Result<Items> {
+        let session = self.source(&source).await?;
+        let mut items = Vec::with_capacity(keys.len());
+        for key in keys {
+            let result = match get(&session, &key).await {
+                Ok(Some(item)) => ItemResult::found(item),
+                Ok(None) => ItemResult::absent(key),
+                Err(failure) => ItemResult::unavailable(key, failure),
+            };
+            items.push(result);
+        }
+        Ok(Items { items })
     }
 
     async fn lookup(&self, source: Key, references: Vec<String>) -> Result<Matches> {

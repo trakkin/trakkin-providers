@@ -2,7 +2,9 @@ use serde_json::json;
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
-    library::{ContentAddress, Field, Item, LibraryProvider, content_address, field, value},
+    library::{
+        ContentAddress, Field, Item, LibraryProvider, content_address, field, item_result, value,
+    },
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -55,7 +57,7 @@ async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
                 "viewCount": 0
             }]}}),
         ))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -71,14 +73,26 @@ async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
     let write = Write {
         operation: trakkin_provider_sdk::library::Operation::Update as i32,
         item: "3".into(),
-        fields: vec![done],
+        fields: vec![done.clone()],
         ..Default::default()
     };
-    let batch = adapter.write(source, vec![write]).await.unwrap();
+    let batch = adapter.write(source.clone(), vec![write]).await.unwrap();
     assert!(matches!(
         batch.results[0].outcome,
         Some(write_result::Outcome::Uncertain(_))
     ));
+    let profile = adapter.describe(source.clone()).await.unwrap();
+    let observed = adapter.get_items(source, vec!["3".into()]).await.unwrap();
+    let Some(item_result::Outcome::Found(item)) = &observed.items[0].outcome else {
+        panic!("missing item after mutation")
+    };
+    assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
+    let fields = &item.state.as_ref().unwrap().fields;
+    assert!(
+        !fields
+            .iter()
+            .any(|field| field.field == done.field && field.value == done.value)
+    );
 }
 
 #[tokio::test]
@@ -111,6 +125,11 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
             .mount(&server)
             .await;
     }
+    Mock::given(method("GET"))
+        .and(path("/library/metadata/5"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
     let adapter = open(&server, json!({"key":"1","title":"Shows","type":"show"})).await;
     let source = Key::new("plex", "library:1");
     let shows = adapter.list_items(source.clone(), None, 50).await.unwrap();
@@ -122,6 +141,7 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
         .list_items(source.clone(), seasons.cursor, 50)
         .await
         .unwrap();
+    assert!(episodes.complete);
     let profile = adapter.describe(source.clone()).await.unwrap();
     assert_eq!(profile.capability_profiles.len(), 2);
     assert_eq!(
@@ -171,6 +191,11 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
                 .as_ref()
                 .is_some_and(|value| value.kind == Some(value::Kind::Flag(true))))
     );
+    let results = adapter.get_items(source, vec!["5".into()]).await.unwrap();
+    assert!(matches!(
+        results.items[0].outcome,
+        Some(item_result::Outcome::Unavailable(_))
+    ));
 }
 
 fn alternates(item: &Item) -> Vec<&str> {

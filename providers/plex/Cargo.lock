@@ -2028,7 +2028,7 @@ dependencies = [
 [[package]]
 name = "trakkin-identifiers"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=4fcd69b3dc6a4a2240ec267e45704c913e2f7772#4fcd69b3dc6a4a2240ec267e45704c913e2f7772"
+source = "git+https://github.com/trakkin/trakkin.git?rev=5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f#5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f"
 dependencies = [
  "hex",
  "serde",
@@ -2055,7 +2055,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=4fcd69b3dc6a4a2240ec267e45704c913e2f7772#4fcd69b3dc6a4a2240ec267e45704c913e2f7772"
+source = "git+https://github.com/trakkin/trakkin.git?rev=5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f#5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f"
 dependencies = [
  "hex",
  "httpdate",

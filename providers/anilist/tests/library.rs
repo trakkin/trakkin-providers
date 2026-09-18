@@ -56,6 +56,7 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
     let profile = adapter.describe(source.clone()).await.unwrap();
     let capabilities = &profile.capability_profiles[0];
     let page = adapter.list_items(source.clone(), None, 50).await.unwrap();
+    assert!(page.complete);
     assert!(
         page.items
             .iter()
