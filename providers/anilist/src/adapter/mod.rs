@@ -2,7 +2,7 @@ mod errors;
 mod library;
 mod write;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use tokio::sync::RwLock;
 use trakkin_provider_sdk::control::{ControlResult, ProviderControl, async_trait, model::*};
@@ -55,6 +55,9 @@ impl AniListAdapter {
 
 #[async_trait]
 impl ProviderControl for AniListAdapter {
+    const PROVIDER_ID: &'static str = "dev.trakkin.anilist";
+    const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
     async fn describe_connection(&self) -> ControlResult<Vec<ConfigurationField>> {
         Ok(vec![ConfigurationField {
             required: true,
@@ -125,6 +128,10 @@ impl ProviderControl for AniListAdapter {
                 availability: SourceAvailability::Available,
             }],
         })
+    }
+
+    async fn shutdown(&self, _grace_period: Option<Duration>) {
+        *self.session.write().await = None;
     }
 }
 

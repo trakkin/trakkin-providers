@@ -1522,6 +1522,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"
@@ -1826,6 +1830,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
@@ -1992,23 +1997,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-serde"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "704b1aeb7be0d0a84fc9828cae51dab5970fee5088f83d1dd7ee6f6246fc6ff1"
+dependencies = [
+ "serde",
+ "tracing-core",
+]
+
+[[package]]
 name = "tracing-subscriber"
 version = "0.3.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
 dependencies = [
  "nu-ansi-term",
+ "serde",
+ "serde_json",
  "sharded-slab",
  "smallvec",
  "thread_local",
  "tracing-core",
  "tracing-log",
+ "tracing-serde",
 ]
 
 [[package]]
 name = "trakkin-identifiers"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f#5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f"
+source = "git+https://github.com/trakkin/trakkin.git?rev=df8df203bd48e6a7906703a17ed3c98f82784fef#df8df203bd48e6a7906703a17ed3c98f82784fef"
 dependencies = [
  "hex",
  "serde",
@@ -2034,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f#5d7ebed2bf7403f264467aa19b8acaebe5fdfa0f"
+source = "git+https://github.com/trakkin/trakkin.git?rev=df8df203bd48e6a7906703a17ed3c98f82784fef#df8df203bd48e6a7906703a17ed3c98f82784fef"
 dependencies = [
  "hex",
  "httpdate",
@@ -2042,12 +2060,14 @@ dependencies = [
  "prost-types",
  "protoc-bin-vendored",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "thiserror",
  "time",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",

@@ -3,7 +3,7 @@ mod errors;
 mod library;
 mod write;
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use reqwest::StatusCode;
 use tokio::sync::RwLock;
@@ -112,6 +112,9 @@ impl PlexAdapter {
 
 #[async_trait]
 impl ProviderControl for PlexAdapter {
+    const PROVIDER_ID: &'static str = "dev.trakkin.plex";
+    const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
     async fn describe_connection(&self) -> ControlResult<Vec<ConfigurationField>> {
         Ok(Self::configuration_fields())
     }
@@ -185,6 +188,10 @@ impl ProviderControl for PlexAdapter {
                 .map(|section| Self::source_snapshot(&connection, section))
                 .collect(),
         })
+    }
+
+    async fn shutdown(&self, _grace_period: Option<Duration>) {
+        *self.connection.write().await = None;
     }
 }
 
