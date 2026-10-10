@@ -86,6 +86,45 @@ url = "https://github.com/pnpm/pnpm/releases/download/v11.24.0/pnpm-win32-x64.zi
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/527747055"
 provenance = "github-attestations"
 
+[[tools."aqua:sourcemeta/jsonschema"]]
+version = "16.9.0"
+backend = "aqua:sourcemeta/jsonschema"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.linux-arm64"]
+checksum = "sha256:7cd58798e98918604b2d521784348af6c4826bb8b183c20b2fd5d5c9a8bb12e5"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-linux-arm64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366786"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.linux-arm64-musl"]
+checksum = "sha256:4d111d42e92d8c6f16ca0fe5d723e5e405c3b5dba72dc38e8febef006a1fb345"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-linux-arm64-musl.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366787"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.linux-x64"]
+checksum = "sha256:e8ebe082e0bbc6d5e785c7633f9f09a297a1d195c8ba21f22db76be9aa955f57"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-linux-x86_64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366796"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.linux-x64-musl"]
+checksum = "sha256:94760ac615832bedc3b616950791a493bde6e20ca23f5eadc55343a4970941e0"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-linux-x86_64-musl.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366783"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.macos-arm64"]
+checksum = "sha256:e8ef75e48dbabe9b193cea099f5151e21e9c738ffc494644e8fcd66fd5227bd4"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-darwin-arm64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366784"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.macos-x64"]
+checksum = "sha256:1024f1a2ce7f81fe4d14419dae8c3c60d5309854c450845c632757435d95129f"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-darwin-x86_64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366782"
+
+[tools."aqua:sourcemeta/jsonschema"."platforms.windows-x64"]
+checksum = "sha256:cd8a0c92c81212919ac89019ccac181dd9b2843979403b03f4cd25b2ff931988"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v16.9.0/jsonschema-16.9.0-windows-x86_64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/540366800"
+
 [[tools."cargo:cargo-edit"]]
 version = "0.13.13"
 backend = "cargo:cargo-edit"

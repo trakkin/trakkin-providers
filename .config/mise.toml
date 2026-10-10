@@ -1,7 +1,7 @@
 monorepo_root = true
 
 [monorepo]
-config_roots = ["providers/*"]
+config_roots = ["providers/*", "release"]
 
 [settings]
 lockfile = true
@@ -14,6 +14,7 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 [tools]
 "aqua:evilmartians/lefthook" = "2.1.12"
 "aqua:pnpm/pnpm" = "11.24.0"
+"aqua:sourcemeta/jsonschema" = "16.9.0"
 "cargo:cargo-edit" = "0.13.13"
 "core:node" = "26.8.1"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
@@ -25,7 +26,7 @@ depends = ["//...:build"]
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", "//...:check"]
+depends = [":check:config", ":check:metadata", "//...:check"]
 
 [tasks."check:config"]
 description = "Check configuration formatting"
@@ -34,6 +35,10 @@ run = { task = ":format:config", args = ["--check"] }
 [tasks."check:format"]
 description = "Check formatting across all projects"
 depends = [":check:config", "//...:check:format"]
+
+[tasks."check:metadata"]
+description = "Check the provider schema and manifests"
+run = { task = "//release:cli", args = ["check"] }
 
 [tasks.clean]
 description = "Remove build output and generated files"
@@ -65,7 +70,7 @@ depends = ["//...:test"]
 
 [tasks.update]
 description = "Update project tools and dependencies"
-run = [{ task = ":update:tools" }, { tasks = ["//...:update"] }]
+run = [{ task = ":update:tools" }, { tasks = ["//providers/...:update", "//release:update"] }]
 
 [tasks."update:tools"]
 description = "Update mise-managed tools"

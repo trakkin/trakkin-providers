@@ -1,0 +1,13 @@
+schema = "trakkin.provider/v1"
+id = "dev.trakkin.plex"
+name = "Plex"
+description = "Official Trakkin provider for Plex"
+version = "0.0.0"
+platforms = ["linux/amd64", "linux/arm64"]
+protocol = "1.0"
+repo = "https://github.com/trakkin/trakkin-providers"
+homepage = "https://www.plex.tv"
+documentation = "https://developer.plex.tv/pms/"
+license = "Apache-2.0"
+maintainer = { name = "Trakkin", url = "https://trakkin.dev" }
+release_notes = "https://github.com/trakkin/trakkin-providers/releases"

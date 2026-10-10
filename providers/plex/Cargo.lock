@@ -2057,7 +2057,7 @@ dependencies = [
 [[package]]
 name = "trakkin-identifiers"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=005424f0cb8fe79a1adab793c5f50fb28e8f99b7#005424f0cb8fe79a1adab793c5f50fb28e8f99b7"
+source = "git+https://github.com/trakkin/trakkin.git?rev=4a61601a47b0839aee42e1bb7b2731cde75b8b10#4a61601a47b0839aee42e1bb7b2731cde75b8b10"
 dependencies = [
  "hex",
  "serde",
@@ -2084,7 +2084,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=005424f0cb8fe79a1adab793c5f50fb28e8f99b7#005424f0cb8fe79a1adab793c5f50fb28e8f99b7"
+source = "git+https://github.com/trakkin/trakkin.git?rev=4a61601a47b0839aee42e1bb7b2731cde75b8b10#4a61601a47b0839aee42e1bb7b2731cde75b8b10"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
