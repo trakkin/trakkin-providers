@@ -9,10 +9,10 @@ use wiremock::{
 fn token_configuration() -> ConnectionConfiguration {
     ConnectionConfiguration {
         settings: Vec::new(),
-        secrets: vec![SecretValue {
+        credentials: Credentials::for_testing(vec![SecretValue {
             key: "access_token".into(),
             value: b"synthetic-secret".to_vec(),
-        }],
+        }]),
     }
 }
 

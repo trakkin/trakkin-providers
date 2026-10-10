@@ -17,15 +17,16 @@ serde_json = "1.0.151"
 sha2 = "0.11.0"
 thiserror = "2.0.20"
 tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "df8df203bd48e6a7906703a17ed3c98f82784fef", features = [
-  "http",
-  "process",
-] }
+trakkin-provider-sdk = { workspace = true, features = ["http", "process"] }
 
 [dev-dependencies]
+trakkin-provider-sdk = { workspace = true, features = ["testing"] }
 wiremock = "0.6.5"
 
 [workspace]
+
+[workspace.dependencies]
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "005424f0cb8fe79a1adab793c5f50fb28e8f99b7" }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -191,10 +191,10 @@ async fn open(server: &MockServer) -> AniListAdapter {
     adapter
         .open_connection(ConnectionConfiguration {
             settings: vec![],
-            secrets: vec![SecretValue {
+            credentials: Credentials::for_testing(vec![SecretValue {
                 key: "access_token".into(),
                 value: b"fixture".to_vec(),
-            }],
+            }]),
         })
         .await
         .unwrap();

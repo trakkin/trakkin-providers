@@ -123,26 +123,30 @@ impl ProviderControl for PlexAdapter {
         &self,
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>> {
-        Ok(
-            PlexSettings::parse(&configuration.settings, &configuration.secrets)
-                .err()
-                .unwrap_or_default(),
+        Ok(PlexSettings::parse(
+            &configuration.settings,
+            &configuration.credentials.current().values,
         )
+        .err()
+        .unwrap_or_default())
     }
 
     async fn open_connection(
         &self,
         configuration: ConnectionConfiguration,
     ) -> ControlResult<OpenConnectionResult> {
-        let settings = PlexSettings::parse(&configuration.settings, &configuration.secrets)
-            .map_err(|field_problems| Failure {
-                field_problems,
-                ..operation_failure(
-                    FailureKind::InvalidInput,
-                    "invalid_connection",
-                    "The Plex connection settings are invalid.",
-                )
-            })?;
+        let settings = PlexSettings::parse(
+            &configuration.settings,
+            &configuration.credentials.current().values,
+        )
+        .map_err(|field_problems| Failure {
+            field_problems,
+            ..operation_failure(
+                FailureKind::InvalidInput,
+                "invalid_connection",
+                "The Plex connection settings are invalid.",
+            )
+        })?;
         let client = PlexClient::new(
             &settings.server_url,
             Some(settings.token),

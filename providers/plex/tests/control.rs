@@ -31,10 +31,10 @@ async fn token_rotation_does_not_create_an_independent_server_scope() {
         let opened = adapter
             .open_connection(ConnectionConfiguration {
                 settings: vec![configuration("server_url", &server.uri())],
-                secrets: vec![SecretValue {
+                credentials: Credentials::for_testing(vec![SecretValue {
                     key: "token".into(),
                     value: token.as_bytes().to_vec(),
-                }],
+                }]),
             })
             .await
             .unwrap();
@@ -70,10 +70,10 @@ async fn opening_the_server_distinguishes_rejected_credentials_from_denied_acces
         let failure = adapter
             .open_connection(ConnectionConfiguration {
                 settings: vec![configuration("server_url", &server.uri())],
-                secrets: vec![SecretValue {
+                credentials: Credentials::for_testing(vec![SecretValue {
                     key: "token".to_owned(),
                     value: TOKEN.as_bytes().to_vec(),
-                }],
+                }]),
             })
             .await
             .unwrap_err();
@@ -102,10 +102,10 @@ async fn reports_malformed_server_information_when_opening_the_server() {
     let failure = adapter
         .open_connection(ConnectionConfiguration {
             settings: vec![configuration("server_url", &server.uri())],
-            secrets: vec![SecretValue {
+            credentials: Credentials::for_testing(vec![SecretValue {
                 key: "token".to_owned(),
                 value: TOKEN.as_bytes().to_vec(),
-            }],
+            }]),
         })
         .await
         .unwrap_err();
@@ -129,10 +129,10 @@ async fn reports_transport_failure_when_opening_the_server() {
     let failure = adapter
         .open_connection(ConnectionConfiguration {
             settings: vec![configuration("server_url", &server_url)],
-            secrets: vec![SecretValue {
+            credentials: Credentials::for_testing(vec![SecretValue {
                 key: "token".to_owned(),
                 value: TOKEN.as_bytes().to_vec(),
-            }],
+            }]),
         })
         .await
         .unwrap_err();
@@ -163,10 +163,10 @@ async fn token_opens_the_server_and_discovers_sources() {
     adapter
         .open_connection(ConnectionConfiguration {
             settings: vec![configuration("server_url", &server.uri())],
-            secrets: vec![SecretValue {
+            credentials: Credentials::for_testing(vec![SecretValue {
                 key: "token".to_owned(),
                 value: TOKEN.as_bytes().to_vec(),
-            }],
+            }]),
         })
         .await
         .unwrap();

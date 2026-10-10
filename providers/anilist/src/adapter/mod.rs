@@ -149,7 +149,7 @@ fn account(viewer: &Viewer) -> AccountSnapshot {
 fn configured_token(configuration: &ConnectionConfiguration) -> Option<String> {
     match (
         configuration.settings.as_slice(),
-        configuration.secrets.as_slice(),
+        configuration.credentials.current().values.as_slice(),
     ) {
         ([], [secret]) if secret.key == ACCESS_TOKEN => {
             String::from_utf8(secret.value.clone()).ok()

@@ -34,10 +34,10 @@ async fn open(server: &MockServer, section: serde_json::Value) -> PlexAdapter {
                 key: "server_url".into(),
                 value: ScalarValue::Text(server.uri()),
             }],
-            secrets: vec![SecretValue {
+            credentials: Credentials::for_testing(vec![SecretValue {
                 key: "token".into(),
                 value: b"fixture".to_vec(),
-            }],
+            }]),
         })
         .await
         .unwrap();
