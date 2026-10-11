@@ -1,3 +1,4 @@
+mod build;
 mod metadata;
 
 use std::{path::PathBuf, process::Command};
@@ -14,19 +15,22 @@ enum Cli {
     Check,
     #[command(about = "Validate provider.toml and print its OCI tags and media types")]
     ValidateDocument { path: PathBuf },
+    #[command(about = "Build provider binaries in dist/ for each supported Linux platform")]
+    Build { providers: Vec<String> },
 }
 
 fn main() -> Result<()> {
     match Cli::parse() {
         Cli::Check => {
             metadata::check_schema()?;
-            for path in metadata::manifests()? {
-                Metadata::read(&path)?;
+            for provider in metadata::providers(Vec::new())? {
+                Metadata::source(&provider)?;
             }
         }
         Cli::ValidateDocument { path } => {
             println!("{}", serde_json::to_string(&Metadata::read(&path)?.tags)?);
         }
+        Cli::Build { providers } => build::all(providers)?,
     }
     Ok(())
 }

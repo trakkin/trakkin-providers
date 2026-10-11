@@ -21,8 +21,9 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 "npm:oxfmt" = "0.67.0"
 
 [tasks.build]
-description = "Build the providers"
-depends = ["//...:build"]
+description = "Build provider artifacts"
+depends = [":check:metadata"]
+run = { task = "//release:cli", args = ["build"] }
 
 [tasks.check]
 description = "Run all project checks"
@@ -43,6 +44,7 @@ run = { task = "//release:cli", args = ["check"] }
 [tasks.clean]
 description = "Remove build output and generated files"
 depends = ["//...:clean"]
+run = "rm -rf dist"
 
 [tasks.fix]
 description = "Apply lint fixes across the project"

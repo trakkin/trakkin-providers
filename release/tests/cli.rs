@@ -77,3 +77,26 @@ fn release_tags_require_a_complete_manifest() {
     write(&doc);
     rejects(root, &check, "256");
 }
+
+#[test]
+fn sources_need_a_dockerfile() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("providers/example");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("provider.toml"), PLEX).unwrap();
+    fs::write(source.join("Dockerfile"), "FROM scratch AS artifact\n").unwrap();
+    run(root, &["check"]).unwrap();
+    fs::remove_file(source.join("Dockerfile")).unwrap();
+    rejects(root, &["check"], "missing Dockerfile");
+}
+
+#[test]
+fn invalid_names_fail_before_building() {
+    let dir = tempdir().unwrap();
+    rejects(
+        dir.path(),
+        &["build", "../plex"],
+        "invalid provider directory",
+    );
+}

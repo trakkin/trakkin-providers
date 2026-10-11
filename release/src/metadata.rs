@@ -1,9 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 use anyhow::{Context, Result, ensure};
 use tempfile::TempDir;
@@ -12,6 +7,7 @@ use trakkin_provider_release::{ProviderMetadata, SCHEMA};
 use crate::capture;
 
 pub struct Metadata {
+    pub platforms: Vec<String>,
     pub tags: BTreeMap<String, String>,
 }
 
@@ -33,17 +29,36 @@ pub fn check_schema() -> Result<()> {
     Ok(())
 }
 
-pub fn manifests() -> Result<Vec<PathBuf>> {
-    let mut paths = Vec::new();
-    for entry in fs::read_dir("providers")? {
-        let path = entry?.path().join("provider.toml");
-        if path.is_file() {
-            paths.push(path);
+fn check_name(provider: &str) -> Result<()> {
+    ensure!(
+        provider.split('-').all(|part| !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())),
+        "invalid provider directory name '{provider}'"
+    );
+    Ok(())
+}
+
+pub fn providers(mut names: Vec<String>) -> Result<Vec<String>> {
+    if names.is_empty() {
+        for entry in fs::read_dir("providers")? {
+            let entry = entry?;
+            if entry.path().join("provider.toml").is_file() {
+                names.push(
+                    entry
+                        .file_name()
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("invalid provider directory name"))?,
+                );
+            }
         }
     }
-    ensure!(!paths.is_empty(), "no providers were found");
-    paths.sort();
-    Ok(paths)
+    ensure!(!names.is_empty(), "no providers were found");
+    names.iter().try_for_each(|name| check_name(name))?;
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 impl Metadata {
@@ -70,6 +85,17 @@ impl Metadata {
         let provider: ProviderMetadata = fields.try_into()?;
         Ok(Self {
             tags: provider.tags()?,
+            platforms: provider.platforms,
         })
+    }
+
+    pub fn source(provider: &str) -> Result<Self> {
+        check_name(provider)?;
+        let dir = Path::new("providers").join(provider);
+        ensure!(
+            dir.join("Dockerfile").is_file(),
+            "missing Dockerfile for {provider}"
+        );
+        Self::read(&dir.join("provider.toml"))
     }
 }
