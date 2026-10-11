@@ -13,12 +13,18 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
 "aqua:evilmartians/lefthook" = "2.1.12"
+"aqua:oras-project/oras" = "1.3.4"
 "aqua:pnpm/pnpm" = "11.24.0"
 "aqua:sourcemeta/jsonschema" = "16.9.0"
 "cargo:cargo-edit" = "0.13.13"
 "core:node" = "26.8.1"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
 "npm:oxfmt" = "0.67.0"
+
+[task_templates.registry]
+usage = 'arg "[args]..." var_max=0 hide=#true'
+vars.id = "trakkin-providers-registry-{{ config_root | hash(len=12) }}"
+shell = "bash -ec"
 
 [tasks.build]
 description = "Build provider artifacts"
@@ -58,6 +64,16 @@ depends = [":format:config", "//...:format"]
 description = "Format configuration files"
 run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,code-workspace,graphql}"'
 
+[tasks."publish:registry"]
+description = "Build providers and publish them to the local OCI registry"
+run = { task = "//release:cli", args = ["publish-local"] }
+
+[tasks."reset:registry"]
+extends = "registry"
+description = "Stop the local OCI registry server and delete its artifacts"
+depends = [":stop:registry"]
+run = "docker volume rm --force {{vars.id}}"
+
 [tasks.setup]
 description = "Install dependencies and Git hooks"
 depends = [":setup:hooks", "//...:setup"]
@@ -65,6 +81,32 @@ depends = [":setup:hooks", "//...:setup"]
 [tasks."setup:hooks"]
 description = "Install Git hooks"
 run = "lefthook install"
+
+[tasks."start:registry"]
+extends = "registry"
+description = "Start the local OCI registry server and wait until it is healthy"
+run = '''
+port=${TRAKKIN_PROVIDERS_DEV_REGISTRY_PORT:-5000}
+binding=$(docker port {{vars.id}} 5000/tcp 2>/dev/null || true)
+if [[ -z $binding ]]; then
+  docker run --detach --rm --name {{vars.id}} \
+    --publish "127.0.0.1:$port:5000" \
+    --volume {{vars.id}}:/var/lib/registry \
+    --env REGISTRY_STORAGE_DELETE_ENABLED=true \
+    docker.io/library/registry:3.1.1@sha256:1be55279f18a2fe1a74edf2664cac61c1bea305b7b4642dab412e7affdcb3e33
+elif [[ $binding != "127.0.0.1:$port" ]]; then
+  echo "Registry already running on $binding. Run 'mise run stop:registry' before changing ports." >&2
+  exit 1
+fi
+curl --noproxy '*' --fail --silent --retry 10 --retry-delay 1 --retry-all-errors \
+  --max-time 1 --output /dev/null "http://127.0.0.1:$port/v2/"
+echo "Registry ready at http://127.0.0.1:$port"
+'''
+
+[tasks."stop:registry"]
+extends = "registry"
+description = "Stop the local OCI registry server"
+run = "docker stop {{vars.id}} 2>/dev/null || true"
 
 [tasks.test]
 description = "Run the full test suite"

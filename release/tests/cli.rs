@@ -9,6 +9,7 @@ const PLEX: &str = include_str!("../../providers/plex/provider.toml");
 fn run(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new(env!("CARGO_BIN_EXE_trakkin-providers"))
         .current_dir(root)
+        .env_remove("TRAKKIN_PROVIDERS_DEV_REGISTRY_PORT")
         .args(args)
         .output()
         .unwrap();
@@ -23,6 +24,49 @@ fn run(root: &Path, args: &[&str]) -> Result<String, String> {
 fn rejects(root: &Path, args: &[&str], reason: &str) {
     let error = run(root, args).unwrap_err();
     assert!(error.contains(reason), "{args:?}: {error}");
+}
+
+#[test]
+fn manifest_formatting_does_not_change_the_oci_layer() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("provider.toml");
+    let args = ["render", "provider.toml"];
+    let manifest = r#"schema = "trakkin.provider/v1"
+id = "books.example"
+version = "1.2.3"
+protocol = "1.0"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[maintainer]
+name = "Example"
+"#;
+    fs::write(&path, manifest).unwrap();
+    let expected = run(root, &args).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&expected).unwrap(),
+        toml::from_str::<Value>(manifest).unwrap()
+    );
+    let reordered = r#"# Example
+maintainer = { name = "Example" }
+id = 'books.example'
+schema = 'trakkin.provider/v1'
+protocol = "1.0"
+platforms = ["linux/amd64", "linux/arm64"]
+version = '1.2.3'
+"#;
+    fs::write(&path, reordered.replace('\n', "\r\n")).unwrap();
+    assert_eq!(run(root, &args).unwrap(), expected);
+    fs::write(&path, expected).unwrap();
+    rejects(root, &args, "invalid metadata");
+    fs::write(
+        &path,
+        manifest.replace("protocol = \"1.0\"", "protocol = nan"),
+    )
+    .unwrap();
+    rejects(root, &args, "protocol");
+    fs::write(&path, format!("version = '0.0.1'\n{manifest}")).unwrap();
+    rejects(root, &args, "duplicate key");
 }
 
 #[test]
@@ -92,8 +136,20 @@ fn sources_need_a_dockerfile() {
 }
 
 #[test]
-fn invalid_names_fail_before_building() {
+fn invalid_local_parameters_fail_before_building() {
     let dir = tempdir().unwrap();
+    for port in ["0", "65536", "abc"] {
+        rejects(
+            dir.path(),
+            &["publish-local", "--registry-port", port],
+            "registry-port",
+        );
+    }
+    rejects(
+        dir.path(),
+        &["publish-local", "../plex"],
+        "invalid provider directory",
+    );
     rejects(
         dir.path(),
         &["build", "../plex"],

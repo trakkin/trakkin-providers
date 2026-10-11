@@ -1,14 +1,18 @@
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 use anyhow::{Context, Result, ensure};
+use serde_json::Value;
 use tempfile::TempDir;
 use trakkin_provider_release::{ProviderMetadata, SCHEMA};
 
 use crate::capture;
 
 pub struct Metadata {
+    pub manifest: String,
+    pub json: Vec<u8>,
     pub platforms: Vec<String>,
     pub tags: BTreeMap<String, String>,
+    document: Value,
 }
 
 fn schema() -> Result<TempDir> {
@@ -65,16 +69,18 @@ impl Metadata {
     pub fn read(path: &Path) -> Result<Self> {
         let manifest =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        Self::parse(&manifest).with_context(|| format!("invalid metadata in {}", path.display()))
+        Self::parse(manifest).with_context(|| format!("invalid metadata in {}", path.display()))
     }
 
-    fn parse(manifest: &str) -> Result<Self> {
-        let fields: toml::Table = toml::from_str(manifest)?;
+    fn parse(manifest: String) -> Result<Self> {
+        let fields: toml::Table = toml::from_str(&manifest)?;
+        let mut document = serde_json::to_value(&fields)?;
+        // A TOML key reorder must not change the digest that users reviewed.
+        document.sort_all_objects();
+        let mut json = serde_json::to_vec_pretty(&document)?;
+        json.push(b'\n');
         let dir = schema()?;
-        fs::write(
-            dir.path().join("provider.json"),
-            serde_json::to_vec(&fields)?,
-        )?;
+        fs::write(dir.path().join("provider.json"), &json)?;
         capture(Command::new("jsonschema").current_dir(dir.path()).args([
             "validate",
             "--format-assertion",
@@ -84,8 +90,11 @@ impl Metadata {
 
         let provider: ProviderMetadata = fields.try_into()?;
         Ok(Self {
+            manifest,
+            json,
             tags: provider.tags()?,
             platforms: provider.platforms,
+            document,
         })
     }
 
@@ -97,5 +106,48 @@ impl Metadata {
             "missing Dockerfile for {provider}"
         );
         Self::read(&dir.join("provider.toml"))
+    }
+
+    pub fn annotations(&self, revision: &str, created: &str) -> Result<Vec<String>> {
+        let doc = &self.document;
+        let mut result = Vec::new();
+        let mut image =
+            |key: &str, value: &str| result.push(format!("org.opencontainers.image.{key}={value}"));
+        image(
+            "title",
+            doc["name"]
+                .as_str()
+                .unwrap_or(doc["id"].as_str().context("missing ID")?),
+        );
+        for (key, field) in [
+            ("description", "description"),
+            ("version", "version"),
+            ("source", "repo"),
+            ("url", "homepage"),
+            ("documentation", "documentation"),
+            ("licenses", "license"),
+        ] {
+            if let Some(value) = doc[field].as_str() {
+                image(key, value);
+            }
+        }
+        if let Some(name) = doc["maintainer"]["name"].as_str() {
+            image("vendor", name);
+            if let Some(email) = doc["maintainer"]["email"].as_str() {
+                image("authors", &format!("{name} <{email}>"));
+            } else {
+                image("authors", name);
+            }
+        }
+        image("revision", revision);
+        image("created", created);
+        for (key, value) in doc.as_object().context("expected metadata object")? {
+            let value = match value {
+                Value::String(value) => value.clone(),
+                other => other.to_string(),
+            };
+            result.push(format!("dev.trakkin.provider.{key}={value}"));
+        }
+        Ok(result)
     }
 }
