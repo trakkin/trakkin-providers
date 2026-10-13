@@ -3,6 +3,10 @@ monorepo_root = true
 [monorepo]
 config_roots = ["providers/*", "release"]
 
+[monorepo.path_aliases]
+anilist = "providers/anilist"
+plex = "providers/plex"
+
 [settings]
 lockfile = true
 minimum_release_age = "3d"

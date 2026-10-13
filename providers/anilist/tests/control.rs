@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::json;
 use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::control::{ProviderControl, model::*};
@@ -16,8 +18,27 @@ fn token_configuration() -> ConnectionConfiguration {
     }
 }
 
+fn start_request() -> StartAuthenticationRequest {
+    StartAuthenticationRequest {
+        credentials: Credentials::for_testing(vec![]),
+        method: "token".into(),
+        values: Vec::new(),
+    }
+}
+
+fn continue_request(authentication_id: String) -> ContinueAuthenticationRequest {
+    ContinueAuthenticationRequest {
+        credentials: Credentials::for_testing(vec![]),
+        authentication_id,
+        values: vec![ConfigurationValue {
+            key: "access_token".into(),
+            value: ScalarValue::Text("synthetic-secret".into()),
+        }],
+    }
+}
+
 #[tokio::test]
-async fn access_token_opens_the_account_and_discovers_sources() {
+async fn oauth_pin_authentication_links_to_anilist_and_saves_the_access_token() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(body_partial_json(json!({"operationName":"ViewerIdentity"})))
@@ -25,25 +46,79 @@ async fn access_token_opens_the_account_and_discovers_sources() {
             ResponseTemplate::new(200)
                 .set_body_json(json!({"data":{"Viewer":{"id":20,"name":"Test owner"}}})),
         )
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     let adapter = AniListAdapter::with_endpoint(server.uri());
-    let fields = adapter.describe_connection().await.unwrap();
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].key, "access_token");
-    assert!(fields[0].secret);
+    let methods = adapter.list_authentication_methods().await.unwrap();
+    assert_eq!(methods.len(), 1);
+    assert_eq!(methods[0].key, "token");
+    let start = adapter.start_authentication(start_request()).await.unwrap();
+    let AuthenticationState::InputRequired { prompt, .. } = start.state else {
+        panic!("authentication prompt expected")
+    };
+    assert_eq!(
+        prompt.verification_url,
+        "https://anilist.co/api/v2/oauth/authorize?client_id=46146&response_type=token"
+    );
+    assert!(prompt.fields[0].secret);
+    let request = continue_request(start.authentication_id);
+    let credentials = request.credentials.clone();
+    let completed = adapter.continue_authentication(request).await.unwrap();
+    let AuthenticationState::Completed { accounts } = completed.state else {
+        panic!("authenticated result expected")
+    };
+    assert_eq!(accounts[0].key.value, "account:20");
+    assert!(
+        matches!(credentials.current().values.as_slice(), [SecretValue { key, value }] if key == "access_token" && value == b"synthetic-secret")
+    );
     let opened = adapter
         .open_connection(token_configuration())
         .await
         .unwrap();
-    assert_eq!(opened.accounts[0].key.value, "account:20");
+    assert_eq!(opened.accounts, accounts);
     let sources = adapter.discover_sources().await.unwrap();
     sources
         .validate_accounts(&[opened.accounts[0].key.clone()])
         .unwrap();
     assert_eq!(sources.sources.len(), 1);
     assert_eq!(sources.sources[0].key.value, "anime:20");
+}
+
+#[tokio::test]
+async fn cancelling_pending_token_validation_cannot_publish_a_late_secret_patch() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(json!({"data":{"Viewer":{"id":20,"name":"Owner"}}})),
+        )
+        .mount(&server)
+        .await;
+    let adapter = AniListAdapter::with_endpoint(server.uri());
+    let started = adapter.start_authentication(start_request()).await.unwrap();
+    let request = continue_request(started.authentication_id.clone());
+    let candidate = adapter.clone();
+    let validating =
+        tokio::spawn(async move { candidate.continue_authentication(request).await.unwrap() });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while server.received_requests().await.unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    adapter
+        .cancel_authentication(CancelAuthenticationRequest {
+            authentication_id: started.authentication_id.clone(),
+            credentials: Credentials::for_testing(vec![]),
+        })
+        .await
+        .unwrap();
+    let response = validating.await.unwrap();
+    assert_eq!(response.authentication_id, started.authentication_id);
+    assert_eq!(response.state, AuthenticationState::Cancelled);
 }
 
 #[tokio::test]

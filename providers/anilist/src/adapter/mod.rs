@@ -2,9 +2,13 @@ mod errors;
 mod library;
 mod write;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use trakkin_provider_sdk::control::{ControlResult, ProviderControl, async_trait, model::*};
 
 use crate::{
@@ -20,6 +24,7 @@ const ACCESS_TOKEN: &str = "access_token";
 pub struct AniListAdapter {
     endpoint: Arc<str>,
     session: Arc<RwLock<Option<Session>>>,
+    authentications: Arc<Mutex<BTreeMap<String, Instant>>>,
 }
 
 #[derive(Clone)]
@@ -39,6 +44,7 @@ impl AniListAdapter {
         Self {
             endpoint: endpoint.into(),
             session: Default::default(),
+            authentications: Default::default(),
         }
     }
 
@@ -58,18 +64,6 @@ impl ProviderControl for AniListAdapter {
     const PROVIDER_ID: &'static str = "dev.trakkin.anilist";
     const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    async fn describe_connection(&self) -> ControlResult<Vec<ConfigurationField>> {
-        Ok(vec![ConfigurationField {
-            required: true,
-            secret: true,
-            ..ConfigurationField::new(
-                ACCESS_TOKEN,
-                "AniList access token",
-                ConfigurationValueKind::Text,
-            )
-        }])
-    }
-
     async fn validate_connection(
         &self,
         configuration: ConnectionConfiguration,
@@ -85,6 +79,138 @@ impl ProviderControl for AniListAdapter {
                 message: "A valid AniList access token is required".into(),
             }]
         })
+    }
+
+    async fn list_authentication_methods(&self) -> ControlResult<Vec<AuthenticationMethod>> {
+        Ok(vec![AuthenticationMethod {
+            key: "token".into(),
+            display_name: "Sign in with AniList".into(),
+            fields: Vec::new(),
+            interactions: Vec::new(),
+        }])
+    }
+
+    async fn start_authentication(
+        &self,
+        request: StartAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        if request.method != "token" {
+            return Err(operation_failure(
+                FailureKind::Unsupported,
+                "authentication_method_unknown",
+                "authentication method is unsupported",
+            ));
+        }
+        let mut pending = self.authentications.lock().await;
+        pending.retain(|_, deadline| *deadline > Instant::now());
+        if pending.len() >= 8 {
+            return Err(operation_failure(
+                FailureKind::Conflict,
+                "authentication_limit",
+                "too many pending authentications",
+            ));
+        }
+        let authentication_id = uuid::Uuid::new_v4().to_string();
+        pending.insert(
+            authentication_id.clone(),
+            Instant::now() + Duration::from_secs(300),
+        );
+        Ok(AuthenticationProgress {
+            authentication_id,
+            state: AuthenticationState::InputRequired {
+                prompt: AuthenticationPrompt {
+                    message: "Authorize Trakkin on AniList, then paste the access token here.".into(),
+                    verification_url: "https://anilist.co/api/v2/oauth/authorize?client_id=46146&response_type=token".into(),
+                    fields: vec![token_field()],
+                    ..Default::default()
+                },
+                retry_after: None,
+            },
+        })
+    }
+
+    async fn continue_authentication(
+        &self,
+        request: ContinueAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        let deadline = self
+            .authentications
+            .lock()
+            .await
+            .get(&request.authentication_id)
+            .copied()
+            .ok_or_else(|| {
+                operation_failure(
+                    FailureKind::InvalidInput,
+                    "authentication_not_found",
+                    "authentication is unknown",
+                )
+            })?;
+        if deadline <= Instant::now() {
+            return Err(operation_failure(
+                FailureKind::InvalidInput,
+                "authentication_expired",
+                "authentication expired",
+            ));
+        }
+        let token = request
+            .values
+            .iter()
+            .find(|value| value.key == ACCESS_TOKEN)
+            .and_then(|value| match &value.value {
+                ScalarValue::Text(token) => Some(token),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                operation_failure(
+                    FailureKind::InvalidInput,
+                    "access_token_required",
+                    "access token is required",
+                )
+            })?;
+        let client = AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| {
+            operation_failure(
+                FailureKind::InvalidInput,
+                "invalid_access_token",
+                "access token is invalid",
+            )
+        })?;
+        let viewer = client.viewer().await.map_err(native_failure)?;
+        let pending = self
+            .authentications
+            .lock()
+            .await
+            .remove(&request.authentication_id);
+        let state = match pending {
+            Some(deadline) if deadline > Instant::now() => {
+                request
+                    .credentials
+                    .update(vec![SecretPatch::Set {
+                        key: ACCESS_TOKEN.into(),
+                        value: token.as_bytes().to_vec(),
+                    }])
+                    .await?;
+                AuthenticationState::Completed {
+                    accounts: vec![account(&viewer)],
+                }
+            }
+            Some(_) => AuthenticationState::Expired,
+            None => AuthenticationState::Cancelled,
+        };
+        Ok(AuthenticationProgress {
+            authentication_id: request.authentication_id,
+            state,
+        })
+    }
+
+    async fn cancel_authentication(
+        &self,
+        CancelAuthenticationRequest {
+            authentication_id, ..
+        }: CancelAuthenticationRequest,
+    ) -> ControlResult<()> {
+        self.authentications.lock().await.remove(&authentication_id);
+        Ok(())
     }
 
     async fn open_connection(
@@ -131,6 +257,7 @@ impl ProviderControl for AniListAdapter {
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {
+        self.authentications.lock().await.clear();
         *self.session.write().await = None;
     }
 }
@@ -155,5 +282,17 @@ fn configured_token(configuration: &ConnectionConfiguration) -> Option<String> {
             String::from_utf8(secret.value.clone()).ok()
         }
         _ => None,
+    }
+}
+
+fn token_field() -> ConfigurationField {
+    ConfigurationField {
+        required: true,
+        secret: true,
+        ..ConfigurationField::new(
+            ACCESS_TOKEN,
+            "AniList access token",
+            ConfigurationValueKind::Text,
+        )
     }
 }
