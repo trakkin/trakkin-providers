@@ -11,6 +11,7 @@ use crate::client::PlexClient;
 #[derive(Clone, Debug)]
 pub(super) struct PlexSettings {
     pub(super) server_url: String,
+    pub(super) user_id: Option<u64>,
     pub(super) account_token: Option<String>,
     pub(super) token: Option<String>,
     pub(super) client_identifier: Option<String>,
@@ -18,15 +19,22 @@ pub(super) struct PlexSettings {
 
 impl PlexAdapter {
     pub(super) fn configuration_fields() -> Vec<ConfigurationField> {
-        vec![ConfigurationField {
-            required: true,
-            placeholder: "http://localhost:32400".to_owned(),
-            ..ConfigurationField::new(
-                "server_url",
-                "Plex server URL",
-                ConfigurationValueKind::Text,
-            )
-        }]
+        vec![
+            ConfigurationField {
+                required: true,
+                placeholder: "http://localhost:32400".to_owned(),
+                ..ConfigurationField::new(
+                    "server_url",
+                    "Plex server URL",
+                    ConfigurationValueKind::Text,
+                )
+            },
+            ConfigurationField {
+                options_only: true,
+                placeholder: "Sign in to load Plex users".into(),
+                ..ConfigurationField::new("user_id", "Plex user", ConfigurationValueKind::Integer)
+            },
+        ]
     }
 }
 
@@ -36,6 +44,7 @@ impl PlexSettings {
         secrets: &[SecretValue],
     ) -> Result<Self, Vec<FieldProblem>> {
         let mut server_url = None;
+        let mut user_id = None;
         let mut account_token = None;
         let mut token = None;
         let mut client_identifier = None;
@@ -64,6 +73,14 @@ impl PlexSettings {
                         "server_url",
                         "invalid_type",
                         "Plex server URL must be text.",
+                    )),
+                },
+                "user_id" => match &setting.value {
+                    ScalarValue::Integer(value) if *value > 0 => user_id = Some(*value as u64),
+                    _ => problems.push(field_problem(
+                        "user_id",
+                        "invalid_account",
+                        "Select an available Plex user.",
                     )),
                 },
                 _ => problems.push(field_problem(
@@ -132,6 +149,7 @@ impl PlexSettings {
         if problems.is_empty() {
             Ok(Self {
                 server_url: server_url.expect("validated server URL"),
+                user_id,
                 account_token,
                 token,
                 client_identifier,
@@ -142,7 +160,7 @@ impl PlexSettings {
     }
 }
 
-fn field_problem(path: &str, code: &str, message: &str) -> FieldProblem {
+pub(super) fn field_problem(path: &str, code: &str, message: &str) -> FieldProblem {
     FieldProblem {
         path: path.to_owned(),
         code: code.to_owned(),

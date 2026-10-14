@@ -31,6 +31,8 @@ pub enum PlexError {
     Response(StatusCode),
     #[error("Plex returned an invalid JSON response")]
     Decode(#[source] serde_json::Error),
+    #[error("Plex returned an invalid XML response")]
+    InvalidXml,
 }
 
 impl PlexClient {
@@ -92,6 +94,16 @@ impl PlexClient {
         self.request_json(Method::GET, path, &[]).await
     }
 
+    pub async fn get_xml<T: DeserializeOwned>(&self, path: &str) -> Result<T, PlexError> {
+        let response = send(
+            self.request(Method::GET, path)?
+                .header(reqwest::header::ACCEPT, "application/xml"),
+        )
+        .await?;
+        let bytes = response.bytes().await?;
+        quick_xml::de::from_reader(bytes.as_ref()).map_err(|_| PlexError::InvalidXml)
+    }
+
     pub async fn request_json<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -149,7 +161,11 @@ impl PlexError {
         match self {
             Self::RateLimited(_) => Some(StatusCode::TOO_MANY_REQUESTS),
             Self::Response(status) => Some(*status),
-            Self::Transport(_) | Self::InvalidBaseUrl | Self::InvalidPath | Self::Decode(_) => None,
+            Self::Transport(_)
+            | Self::InvalidBaseUrl
+            | Self::InvalidPath
+            | Self::Decode(_)
+            | Self::InvalidXml => None,
         }
     }
 }

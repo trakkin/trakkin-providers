@@ -110,6 +110,8 @@ pub struct Pin {
 pub struct Resource {
     pub name: String,
     pub client_identifier: String,
+    #[serde(default)]
+    pub owned: bool,
     pub access_token: Option<String>,
     #[serde(default)]
     pub provides: String,

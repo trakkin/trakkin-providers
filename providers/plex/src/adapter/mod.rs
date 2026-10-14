@@ -19,7 +19,7 @@ use crate::{
     model::{LibrarySection, LibrarySections, ServerInfo},
 };
 use authentication::PendingAuthentication;
-use configuration::PlexSettings;
+use configuration::{PlexSettings, field_problem};
 use errors::{open_connection_failure, operation_failure, plex_failure};
 
 #[derive(Clone)]
@@ -27,6 +27,7 @@ pub struct PlexAdapter {
     client_identifier: Arc<str>,
     cloud_base_url: Arc<str>,
     connection: Arc<RwLock<Option<PlexConnection>>>,
+    configuration: Arc<RwLock<Vec<ConfigurationField>>>,
     authentications: Arc<Mutex<HashMap<String, Arc<PendingAuthentication>>>>,
 }
 
@@ -57,6 +58,7 @@ impl PlexAdapter {
             client_identifier: format!("trakkin-{process_instance_id}").into(),
             cloud_base_url: cloud_base_url.into(),
             connection: Arc::new(RwLock::new(None)),
+            configuration: Arc::new(RwLock::new(Self::configuration_fields())),
             authentications: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -111,14 +113,21 @@ impl PlexAdapter {
             .is_none()
             .then(|| set_secret("client_identifier", client_identifier.as_bytes().to_vec()));
         let mut patches: Vec<_> = client_identifier_patch.into_iter().collect();
-        if let Some(account_token) = &settings.account_token {
-            let resolved = self.resolve_user(settings, account_token).await?;
+        if settings.account_token.is_some() {
+            let resolved = self.resolve_user(settings).await?;
             if settings.token.is_some() {
                 patches.push(SecretPatch::Remove {
                     key: "token".into(),
                 });
             }
             return Ok((resolved, patches));
+        }
+        if settings.user_id.is_some() {
+            return Err(operation_failure(
+                FailureKind::Permission,
+                "plex_sign_in_required",
+                "Sign in with Plex before selecting a server user.",
+            ));
         }
         let token = settings.token.clone().ok_or_else(|| {
             operation_failure(
@@ -142,6 +151,7 @@ impl PlexAdapter {
                 client,
                 server,
                 user,
+                fields: Self::configuration_fields(),
             },
             patches,
         ))
@@ -180,17 +190,33 @@ impl ProviderControl for PlexAdapter {
     const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     async fn describe_connection(&self) -> ControlResult<Vec<ConfigurationField>> {
-        Ok(Self::configuration_fields())
+        Ok(self.configuration.read().await.clone())
     }
 
     async fn validate_connection(
         &self,
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>> {
+        *self.configuration.write().await = Self::configuration_fields();
         let field_problems = match PlexSettings::parse(
             &configuration.settings,
             &configuration.credentials.current().values,
         ) {
+            Ok(settings) if settings.account_token.is_some() => {
+                match self.server_users(&settings).await {
+                    Ok(directory) => {
+                        let selected = directory.select(settings.user_id);
+                        *self.configuration.write().await =
+                            directory.fields(selected.as_ref().ok().map(|user| user.id));
+                        selected
+                            .err()
+                            .map(|error| field_problem("user_id", &error.code, &error.message))
+                            .into_iter()
+                            .collect()
+                    }
+                    Err(error) => vec![field_problem("user_id", &error.code, &error.message)],
+                }
+            }
             Ok(_) => Vec::new(),
             Err(problems) => problems
                 .into_iter()
@@ -266,6 +292,7 @@ impl ProviderControl for PlexAdapter {
             user_id: (resolved.user.id != 0).then_some(resolved.user.id),
             sections: Arc::new(RwLock::new(HashMap::new())),
         };
+        *self.configuration.write().await = resolved.fields;
         let account = AccountSnapshot {
             key: connection.account_key(),
             display_name,

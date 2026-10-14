@@ -304,7 +304,7 @@ async fn pin_authentication_opens_the_server_and_discovers_sources() {
             ResponseTemplate::new(200)
                 .set_body_json(serde_json::json!({"id":7,"username":"Member"})),
         )
-        .expect(1)
+        .expect(2)
         .mount(&cloud)
         .await;
     Mock::given(method("POST"))
@@ -346,7 +346,7 @@ async fn pin_authentication_opens_the_server_and_discovers_sources() {
                 "machineIdentifier": "server-1"
             }
         })))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -368,7 +368,7 @@ async fn pin_authentication_opens_the_server_and_discovers_sources() {
                 "connections": []
             }])),
         )
-        .expect(1)
+        .expect(2)
         .mount(&cloud)
         .await;
     Mock::given(method("GET"))
@@ -437,6 +437,20 @@ async fn pin_authentication_opens_the_server_and_discovers_sources() {
         settings: vec![configuration("server_url", &server.uri())],
         credentials: credentials.clone(),
     };
+    let inspected = PlexAdapter::with_cloud_base_url("inspection-process", cloud.uri());
+    let mut invalid = config.clone();
+    invalid.settings.push(ConfigurationValue {
+        key: "user_id".into(),
+        value: ScalarValue::Integer(42),
+    });
+    let problems = inspected.validate_connection(invalid).await.unwrap();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, "plex_user_not_allowed");
+    let fields = inspected.describe_connection().await.unwrap();
+    let user = fields.iter().find(|field| field.key == "user_id").unwrap();
+    assert_eq!(user.options.len(), 1);
+    assert_eq!(user.default_value, Some(ScalarValue::Integer(7)));
+
     discovery_adapter.open_connection(config).await.unwrap();
     assert_eq!(credentials.current(), saved);
 
