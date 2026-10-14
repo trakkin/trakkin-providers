@@ -44,7 +44,7 @@ pub(super) fn open_connection_failure(error: &PlexError) -> Failure {
     let (code, message) = match kind(error) {
         FailureKind::Authentication => (
             "connection_authentication_failed",
-            "The Plex server rejected your token.",
+            "The Plex server rejected your token. Sign in to Plex again.",
         ),
         FailureKind::Permission => (
             "connection_authorization_failed",

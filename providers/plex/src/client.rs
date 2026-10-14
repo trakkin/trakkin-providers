@@ -88,6 +88,10 @@ impl PlexClient {
         Ok(envelope.media_container)
     }
 
+    pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, PlexError> {
+        self.request_json(Method::GET, path, &[]).await
+    }
+
     pub async fn request_json<T: DeserializeOwned>(
         &self,
         method: Method,

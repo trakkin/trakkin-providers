@@ -11,27 +11,22 @@ use crate::client::PlexClient;
 #[derive(Clone, Debug)]
 pub(super) struct PlexSettings {
     pub(super) server_url: String,
-    pub(super) token: String,
+    pub(super) account_token: Option<String>,
+    pub(super) token: Option<String>,
+    pub(super) client_identifier: Option<String>,
 }
 
 impl PlexAdapter {
     pub(super) fn configuration_fields() -> Vec<ConfigurationField> {
-        vec![
-            ConfigurationField {
-                required: true,
-                placeholder: "http://localhost:32400".to_owned(),
-                ..ConfigurationField::new(
-                    "server_url",
-                    "Plex server URL",
-                    ConfigurationValueKind::Text,
-                )
-            },
-            ConfigurationField {
-                required: true,
-                secret: true,
-                ..ConfigurationField::new("token", "Plex token", ConfigurationValueKind::Text)
-            },
-        ]
+        vec![ConfigurationField {
+            required: true,
+            placeholder: "http://localhost:32400".to_owned(),
+            ..ConfigurationField::new(
+                "server_url",
+                "Plex server URL",
+                ConfigurationValueKind::Text,
+            )
+        }]
     }
 }
 
@@ -41,7 +36,9 @@ impl PlexSettings {
         secrets: &[SecretValue],
     ) -> Result<Self, Vec<FieldProblem>> {
         let mut server_url = None;
+        let mut account_token = None;
         let mut token = None;
+        let mut client_identifier = None;
         let mut problems = Vec::new();
         let mut seen = HashSet::new();
         for setting in settings {
@@ -86,25 +83,30 @@ impl PlexSettings {
                 ));
                 continue;
             }
-            if secret.key != "token" {
-                problems.push(field_problem(
-                    &secret.key,
-                    "unknown_field",
-                    "This connection secret is not supported.",
-                ));
-                continue;
-            }
+            let (destination, label) = match secret.key.as_str() {
+                "account_token" => (&mut account_token, "Plex account token"),
+                "token" => (&mut token, "Plex token"),
+                "client_identifier" => (&mut client_identifier, "Plex client identifier"),
+                _ => {
+                    problems.push(field_problem(
+                        &secret.key,
+                        "unknown_field",
+                        "This connection secret is not supported.",
+                    ));
+                    continue;
+                }
+            };
             match std::str::from_utf8(&secret.value) {
                 Ok("") => problems.push(field_problem(
-                    "token",
+                    &secret.key,
                     "required",
-                    "Plex token is required.",
+                    &format!("{label} is required."),
                 )),
-                Ok(value) => token = Some(value.to_owned()),
+                Ok(value) => *destination = Some(value.to_owned()),
                 Err(_) => problems.push(field_problem(
-                    "token",
+                    &secret.key,
                     "invalid_type",
-                    "Plex token must be UTF-8 text.",
+                    &format!("{label} must be UTF-8 text."),
                 )),
             }
         }
@@ -115,7 +117,12 @@ impl PlexSettings {
                 "Plex server URL is required.",
             ));
         }
-        if token.is_none() && !problems.iter().any(|problem| problem.path == "token") {
+        if account_token.is_none()
+            && token.is_none()
+            && !problems
+                .iter()
+                .any(|problem| matches!(problem.path.as_str(), "account_token" | "token"))
+        {
             problems.push(field_problem(
                 "token",
                 "required",
@@ -125,7 +132,9 @@ impl PlexSettings {
         if problems.is_empty() {
             Ok(Self {
                 server_url: server_url.expect("validated server URL"),
-                token: token.expect("validated token"),
+                account_token,
+                token,
+                client_identifier,
             })
         } else {
             Err(problems)

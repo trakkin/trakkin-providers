@@ -20,6 +20,19 @@ pub struct ServerInfo {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PlexAccount {
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LibrarySections {
     #[serde(rename = "Directory", default)]
     pub directories: Vec<LibrarySection>,
@@ -81,6 +94,51 @@ pub struct MediaItem {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PlexGuid {
     pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pin {
+    pub id: u64,
+    pub code: String,
+    pub auth_token: Option<String>,
+    pub expires_in: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resource {
+    pub name: String,
+    pub client_identifier: String,
+    pub access_token: Option<String>,
+    #[serde(default)]
+    pub provides: String,
+    #[serde(default)]
+    pub connections: Vec<ResourceConnection>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceConnection {
+    pub uri: String,
+    #[serde(default)]
+    pub local: bool,
+    #[serde(default)]
+    pub relay: bool,
+}
+
+impl PlexAccount {
+    pub fn display_name(&self) -> &str {
+        if self.username.is_empty() {
+            if self.title.is_empty() {
+                &self.email
+            } else {
+                &self.title
+            }
+        } else {
+            &self.username
+        }
+    }
 }
 
 fn deserialize_section_id<'de, Deserializer>(

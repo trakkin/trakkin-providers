@@ -1,3 +1,5 @@
+mod accounts;
+mod authentication;
 mod configuration;
 mod errors;
 mod library;
@@ -6,7 +8,7 @@ mod write;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use reqwest::StatusCode;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use trakkin_provider_sdk::control::{
     ControlResult, Failure, ProviderControl, async_trait, model::*,
 };
@@ -16,13 +18,16 @@ use crate::{
     mapping,
     model::{LibrarySection, LibrarySections, ServerInfo},
 };
+use authentication::PendingAuthentication;
 use configuration::PlexSettings;
 use errors::{open_connection_failure, operation_failure, plex_failure};
 
 #[derive(Clone)]
 pub struct PlexAdapter {
     client_identifier: Arc<str>,
+    cloud_base_url: Arc<str>,
     connection: Arc<RwLock<Option<PlexConnection>>>,
+    authentications: Arc<Mutex<HashMap<String, Arc<PendingAuthentication>>>>,
 }
 
 enum SourceError {
@@ -35,14 +40,24 @@ enum SourceError {
 struct PlexConnection {
     client: PlexClient,
     server: ServerInfo,
+    user_id: Option<u64>,
     sections: Arc<RwLock<HashMap<String, LibrarySection>>>,
 }
 
 impl PlexAdapter {
     pub fn new(process_instance_id: &str) -> Self {
+        Self::with_cloud_base_url(process_instance_id, "https://plex.tv")
+    }
+
+    pub fn with_cloud_base_url(
+        process_instance_id: &str,
+        cloud_base_url: impl Into<Arc<str>>,
+    ) -> Self {
         Self {
             client_identifier: format!("trakkin-{process_instance_id}").into(),
+            cloud_base_url: cloud_base_url.into(),
             connection: Arc::new(RwLock::new(None)),
+            authentications: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -81,6 +96,55 @@ impl PlexAdapter {
                 .collect();
         }
         Ok(sections.directories)
+    }
+
+    async fn open_server(
+        &self,
+        settings: &PlexSettings,
+    ) -> ControlResult<(accounts::ResolvedUser, Vec<SecretPatch>)> {
+        let client_identifier = settings
+            .client_identifier
+            .as_deref()
+            .unwrap_or(&self.client_identifier);
+        let client_identifier_patch = settings
+            .client_identifier
+            .is_none()
+            .then(|| set_secret("client_identifier", client_identifier.as_bytes().to_vec()));
+        let mut patches: Vec<_> = client_identifier_patch.into_iter().collect();
+        if let Some(account_token) = &settings.account_token {
+            let resolved = self.resolve_user(settings, account_token).await?;
+            if settings.token.is_some() {
+                patches.push(SecretPatch::Remove {
+                    key: "token".into(),
+                });
+            }
+            return Ok((resolved, patches));
+        }
+        let token = settings.token.clone().ok_or_else(|| {
+            operation_failure(
+                FailureKind::Authentication,
+                "connection_authentication_failed",
+                "Sign in with Plex to connect to this server.",
+            )
+        })?;
+        let client = PlexClient::new(&settings.server_url, Some(token), client_identifier)
+            .map_err(|error| open_connection_failure(&error))?;
+        let server = client
+            .get_container::<ServerInfo>("")
+            .await
+            .map_err(|error| open_connection_failure(&error))?;
+        let user = accounts::ServerAccount {
+            id: 0,
+            name: server.friendly_name.clone(),
+        };
+        Ok((
+            accounts::ResolvedUser {
+                client,
+                server,
+                user,
+            },
+            patches,
+        ))
     }
 
     async fn resolve_source_section(
@@ -123,48 +187,83 @@ impl ProviderControl for PlexAdapter {
         &self,
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>> {
-        Ok(PlexSettings::parse(
+        let field_problems = match PlexSettings::parse(
             &configuration.settings,
             &configuration.credentials.current().values,
-        )
-        .err()
-        .unwrap_or_default())
+        ) {
+            Ok(_) => Vec::new(),
+            Err(problems) => problems
+                .into_iter()
+                .filter(|problem| problem.path != "token" || problem.code != "required")
+                .collect(),
+        };
+        Ok(field_problems)
+    }
+
+    async fn list_authentication_methods(&self) -> ControlResult<Vec<AuthenticationMethod>> {
+        Ok(vec![AuthenticationMethod {
+            key: authentication::PIN_METHOD.to_owned(),
+            display_name: "Sign in with Plex".to_owned(),
+            interactions: Vec::new(),
+            fields: Vec::new(),
+        }])
+    }
+
+    async fn start_authentication(
+        &self,
+        request: StartAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        self.start_pin(request).await
+    }
+
+    async fn continue_authentication(
+        &self,
+        request: ContinueAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        self.continue_pin(request.authentication_id, request.credentials)
+            .await
+    }
+
+    async fn cancel_authentication(
+        &self,
+        CancelAuthenticationRequest {
+            authentication_id, ..
+        }: CancelAuthenticationRequest,
+    ) -> ControlResult<()> {
+        self.cancel_pin(&authentication_id).await
     }
 
     async fn open_connection(
         &self,
         configuration: ConnectionConfiguration,
     ) -> ControlResult<OpenConnectionResult> {
-        let settings = PlexSettings::parse(
-            &configuration.settings,
-            &configuration.credentials.current().values,
-        )
-        .map_err(|field_problems| Failure {
-            field_problems,
-            ..operation_failure(
-                FailureKind::InvalidInput,
-                "invalid_connection",
-                "The Plex connection settings are invalid.",
-            )
-        })?;
-        let client = PlexClient::new(
-            &settings.server_url,
-            Some(settings.token),
-            self.client_identifier.as_ref(),
-        )
-        .map_err(|error| open_connection_failure(&error))?;
-        let server = client
-            .get_container::<ServerInfo>("")
-            .await
-            .map_err(|error| open_connection_failure(&error))?;
-        let display_name = if server.friendly_name.is_empty() {
+        let credentials = configuration.credentials.current();
+        let settings = PlexSettings::parse(&configuration.settings, &credentials.values).map_err(
+            |field_problems| Failure {
+                field_problems,
+                ..operation_failure(
+                    FailureKind::InvalidInput,
+                    "invalid_connection",
+                    "The Plex connection settings are invalid.",
+                )
+            },
+        )?;
+        let (resolved, patches) = self.open_server(&settings).await?;
+        if !patches.is_empty() {
+            configuration
+                .credentials
+                .update_if_current(credentials.revision, patches)
+                .await?;
+        }
+        let display_name = if resolved.user.name.is_empty() {
             "Plex Media Server".to_owned()
         } else {
-            server.friendly_name.clone()
+            resolved.user.name.clone()
         };
         let connection = PlexConnection {
-            client,
-            server,
+            client: resolved.client,
+            server: resolved.server,
+            user_id: (resolved.user.id != 0).then_some(resolved.user.id),
             sections: Arc::new(RwLock::new(HashMap::new())),
         };
         let account = AccountSnapshot {
@@ -195,13 +294,19 @@ impl ProviderControl for PlexAdapter {
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {
+        self.authentications.lock().await.clear();
         *self.connection.write().await = None;
     }
 }
 
 impl PlexConnection {
     fn account_key(&self) -> Key {
-        mapping::account_key(&self.server.machine_identifier)
+        match self.user_id {
+            Some(account) => {
+                mapping::account_key(&format!("{}:{account}", self.server.machine_identifier))
+            }
+            None => mapping::account_key(&format!("{}:unbound", self.server.machine_identifier)),
+        }
     }
 }
 
@@ -229,5 +334,12 @@ fn catalog_paths(section: &LibrarySection) -> Vec<(String, Option<&'static str>)
             .map(|media_type| (path.clone(), Some(media_type)))
             .collect(),
         _ => vec![(path, None)],
+    }
+}
+
+fn set_secret(key: &str, value: Vec<u8>) -> SecretPatch {
+    SecretPatch::Set {
+        key: key.to_owned(),
+        value,
     }
 }

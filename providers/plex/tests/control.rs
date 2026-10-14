@@ -1,11 +1,12 @@
 use serde_json::json;
 use trakkin_provider_plex::PlexAdapter;
-use trakkin_provider_sdk::control::{ProviderControl, model::*};
+use trakkin_provider_sdk::control::{Failure, ProviderControl, model::*};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path},
+    matchers::{header, method, path, query_param},
 };
 
+const ACCOUNT_TOKEN: &str = "plex-test-account-token";
 const TOKEN: &str = "plex-test-server-token";
 
 fn configuration(key: &str, text: &str) -> ConfigurationValue {
@@ -85,6 +86,81 @@ async fn opening_the_server_distinguishes_rejected_credentials_from_denied_acces
     }
 }
 
+async fn account_access_failure(resource: serde_json::Value) -> Failure {
+    let cloud = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/user"))
+        .and(header("x-plex-token", ACCOUNT_TOKEN))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":7,"username":"Member"})))
+        .expect(1)
+        .mount(&cloud)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/resources"))
+        .and(header("x-plex-token", ACCOUNT_TOKEN))
+        .respond_with(ResponseTemplate::new(200).set_body_json([resource]))
+        .expect(1)
+        .mount(&cloud)
+        .await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/identity"))
+        .and(|request: &wiremock::Request| !request.headers.contains_key("x-plex-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "MediaContainer": { "machineIdentifier": "server-1" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let adapter = PlexAdapter::with_cloud_base_url("test-process", cloud.uri());
+    let failure = adapter
+        .open_connection(ConnectionConfiguration {
+            settings: vec![configuration("server_url", &server.uri())],
+            credentials: Credentials::for_testing(vec![SecretValue {
+                key: "account_token".to_owned(),
+                value: ACCOUNT_TOKEN.as_bytes().to_vec(),
+            }]),
+        })
+        .await
+        .unwrap_err();
+
+    cloud.verify().await;
+    server.verify().await;
+    failure
+}
+
+#[tokio::test]
+async fn reports_server_missing_from_the_signed_in_account() {
+    let failure = account_access_failure(json!({
+        "name": "Another Plex", "clientIdentifier": "server-2", "accessToken": TOKEN,
+        "provides": "server", "connections": []
+    }))
+    .await;
+    assert_eq!(failure.kind, FailureKind::Permission);
+    assert_eq!(failure.code, "connection_server_not_found");
+    assert_eq!(
+        failure.message,
+        "The signed-in Plex account does not include this server."
+    );
+}
+
+#[tokio::test]
+async fn reports_server_resource_without_an_access_token() {
+    let failure = account_access_failure(json!({
+        "name": "Home Plex", "clientIdentifier": "server-1",
+        "provides": "server", "connections": []
+    }))
+    .await;
+
+    assert_eq!(failure.kind, FailureKind::Permission);
+    assert_eq!(failure.code, "connection_server_access_denied");
+    assert_eq!(
+        failure.message,
+        "The signed-in Plex account does not have access to this server."
+    );
+}
+
 #[tokio::test]
 async fn reports_malformed_server_information_when_opening_the_server() {
     let server = MockServer::start().await;
@@ -142,9 +218,159 @@ async fn reports_transport_failure_when_opening_the_server() {
     assert_eq!(failure.message, "The Plex server could not be reached.");
 }
 
+async fn start_pin(cloud: &MockServer) -> (PlexAdapter, ContinueAuthenticationRequest) {
+    Mock::given(method("POST"))
+        .and(path("/api/v2/pins"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":42,"code":"ABCD"})))
+        .mount(cloud)
+        .await;
+    let adapter = PlexAdapter::with_cloud_base_url("test-process", cloud.uri());
+    let started = adapter
+        .start_authentication(StartAuthenticationRequest {
+            credentials: Credentials::for_testing(vec![]),
+            method: "plex/pin".into(),
+            values: Vec::new(),
+        })
+        .await
+        .unwrap();
+    (
+        adapter,
+        ContinueAuthenticationRequest {
+            credentials: Credentials::for_testing(vec![]),
+            authentication_id: started.authentication_id,
+            values: Vec::new(),
+        },
+    )
+}
+
 #[tokio::test]
-async fn token_opens_the_server_and_discovers_sources() {
+async fn a_cancelled_pin_cannot_publish_an_inflight_token() {
+    use std::{
+        pin::pin,
+        task::{Context, Waker},
+    };
+
+    let cloud = MockServer::start().await;
+    let (adapter, request) = start_pin(&cloud).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/pins/42"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id":42,"code":"ABCD","authToken":ACCOUNT_TOKEN})),
+        )
+        .expect(1)
+        .mount(&cloud)
+        .await;
+    let mut poll = pin!(adapter.continue_authentication(request.clone()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(poll.as_mut().poll(&mut cx).is_pending());
+    let duplicate = adapter
+        .continue_authentication(request.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(duplicate.kind, FailureKind::Conflict);
+    adapter
+        .cancel_authentication(CancelAuthenticationRequest {
+            authentication_id: request.authentication_id,
+            credentials: Credentials::for_testing(vec![]),
+        })
+        .await
+        .unwrap();
+    assert_eq!(poll.await.unwrap().state, AuthenticationState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_pin_reply_must_match_the_requested_challenge() {
+    let cloud = MockServer::start().await;
+    let (adapter, request) = start_pin(&cloud).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/pins/42"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id":13,"code":"OTHER","authToken":ACCOUNT_TOKEN})),
+        )
+        .mount(&cloud)
+        .await;
+    let failure = adapter.continue_authentication(request).await.unwrap_err();
+    assert_eq!(failure.kind, FailureKind::InvalidData);
+}
+
+#[tokio::test]
+async fn pin_authentication_opens_the_server_and_discovers_sources() {
+    let cloud = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/user"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"id":7,"username":"Member"})),
+        )
+        .expect(1)
+        .mount(&cloud)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v2/pins"))
+        .and(query_param("strong", "true"))
+        .and(header(
+            "x-plex-client-identifier",
+            "trakkin-authentication-process",
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "id": 42,
+            "code": "ABCD",
+            "expiresIn": 300
+        })))
+        .expect(1)
+        .mount(&cloud)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/pins/42"))
+        .and(header(
+            "x-plex-client-identifier",
+            "trakkin-authentication-process",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": 42,
+            "code": "ABCD",
+            "authToken": ACCOUNT_TOKEN,
+            "expiresIn": 300
+        })))
+        .expect(1)
+        .mount(&cloud)
+        .await;
+
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/identity"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "MediaContainer": {
+                "machineIdentifier": "server-1"
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/resources"))
+        .and(query_param("includeHttps", "1"))
+        .and(query_param("includeRelay", "1"))
+        .and(query_param("includeIPv6", "1"))
+        .and(header("x-plex-token", ACCOUNT_TOKEN))
+        .and(header(
+            "x-plex-client-identifier",
+            "trakkin-authentication-process",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "name": "Home Plex",
+                "clientIdentifier": "server-1",
+                "accessToken": TOKEN,
+                "provides": "server",
+                "connections": []
+            }])),
+        )
+        .expect(1)
+        .mount(&cloud)
+        .await;
     Mock::given(method("GET"))
         .and(path("/"))
         .and(header("x-plex-token", TOKEN))
@@ -159,21 +385,65 @@ async fn token_opens_the_server_and_discovers_sources() {
         .await;
     mount_movie_section(&server).await;
 
-    let adapter = PlexAdapter::new("test-process");
-    adapter
-        .open_connection(ConnectionConfiguration {
-            settings: vec![configuration("server_url", &server.uri())],
-            credentials: Credentials::for_testing(vec![SecretValue {
-                key: "token".to_owned(),
-                value: TOKEN.as_bytes().to_vec(),
-            }]),
+    let authentication_adapter =
+        PlexAdapter::with_cloud_base_url("authentication-process", cloud.uri());
+    let started = authentication_adapter
+        .start_authentication(StartAuthenticationRequest {
+            credentials: Credentials::for_testing(vec![]),
+            method: "plex/pin".to_owned(),
+            values: Vec::new(),
         })
         .await
         .unwrap();
+    let AuthenticationState::InputRequired {
+        prompt,
+        retry_after,
+    } = started.state
+    else {
+        panic!("Plex PIN authentication did not start");
+    };
+    assert_eq!(prompt.user_code, "ABCD");
+    assert_eq!(retry_after, Some(std::time::Duration::from_secs(2)));
 
-    let discovered = adapter.discover_sources().await.unwrap();
+    let credentials = Credentials::for_testing(vec![]);
+    let completed = authentication_adapter
+        .continue_authentication(ContinueAuthenticationRequest {
+            credentials: credentials.clone(),
+            authentication_id: started.authentication_id,
+            values: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let AuthenticationState::Completed { .. } = completed.state else {
+        panic!("Plex PIN authentication did not complete");
+    };
+    let saved = credentials.current();
+    assert_eq!(saved.revision, 1);
+    assert!(
+        saved
+            .values
+            .iter()
+            .any(|value| value.key == "account_token" && value.value == ACCOUNT_TOKEN.as_bytes())
+    );
+    assert!(
+        saved
+            .values
+            .iter()
+            .any(|value| value.key == "client_identifier")
+    );
+
+    let discovery_adapter = PlexAdapter::with_cloud_base_url("discovery-process", cloud.uri());
+    let config = ConnectionConfiguration {
+        settings: vec![configuration("server_url", &server.uri())],
+        credentials: credentials.clone(),
+    };
+    discovery_adapter.open_connection(config).await.unwrap();
+    assert_eq!(credentials.current(), saved);
+
+    let discovered = discovery_adapter.discover_sources().await.unwrap();
     assert_eq!(discovered.sources.len(), 1);
     assert_eq!(discovered.sources[0].display_name, "Movies");
+    cloud.verify().await;
     server.verify().await;
 }
 

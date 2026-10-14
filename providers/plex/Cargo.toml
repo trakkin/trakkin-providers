@@ -19,6 +19,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.53.2", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 trakkin-provider-sdk = { workspace = true, features = ["http", "process"] }
 url = "2.5.8"
+uuid = { version = "1.28.0", features = ["v4"] }
 
 [dev-dependencies]
 trakkin-provider-sdk = { workspace = true, features = ["testing"] }
