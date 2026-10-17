@@ -300,6 +300,74 @@ async fn plex_series_uses_the_effective_tmdb_order_and_batches_show_evidence() {
 }
 
 #[tokio::test]
+async fn series_orders_inherit_or_override_and_only_use_the_advertised_numbering_source() {
+    let cases = [
+        (json!(null), "aired", "tvdb"),
+        (json!(""), "aired", "tvdb"),
+        (json!("dvd"), "dvd", "tvdb"),
+        (json!("tvdbAbsolute"), "tvdbAbsolute", "tvdb"),
+        (json!("tmdbAiring"), "tmdbAiring", "tmdb"),
+        (json!("aired"), "aired", "tmdb"),
+        (json!({"value":"aired"}), "aired", "tvdb"),
+    ];
+    let count = cases.len();
+    let shows = cases
+        .into_iter()
+        .enumerate()
+        .map(|(i, (order, id, source))| {
+            let mut item = show(
+                &(11 + i).to_string(),
+                &format!("plex://show/{i}"),
+                None,
+                &["tmdb://42", "tvdb://912"],
+            );
+            item["showOrdering"] = order;
+            item["SeasonType"] = json!([{"id":id,"source":source}]);
+            item
+        })
+        .collect::<Vec<_>>();
+    let (shows, episodes) = read_addresses(
+        shows,
+        (0..count)
+            .map(|i| {
+                episode(
+                    &(21 + i).to_string(),
+                    &(11 + i).to_string(),
+                    &format!("plex://episode/{i}"),
+                    5,
+                )
+            })
+            .collect(),
+        Some(json!([{"id":"showOrdering","value":"aired"}])),
+    )
+    .await;
+    for (i, show) in shows.iter().enumerate() {
+        let plex = format!("tv.plex://show/{i}");
+        let (tmdb, tvdb) = ("org.themoviedb://tv/42", "com.thetvdb://series/912");
+        let expected = if i < 4 {
+            [tvdb, tmdb, &plex]
+        } else {
+            [tmdb, tvdb, &plex]
+        };
+        assert_eq!(alternates(show), expected);
+    }
+    for (item, expected) in episodes.iter().zip([
+        "com.thetvdb://series/912 :: episode(order=official, season=2, episode=5)",
+        "com.thetvdb://series/912 :: episode(order=official, season=2, episode=5)",
+        "com.thetvdb://series/912 :: episode(order=dvd, season=2, episode=5)",
+        "com.thetvdb://series/912 :: episode(order=absolute, season=2, episode=5)",
+        "org.themoviedb://tv/42 :: episode(season=2, episode=5)",
+    ]) {
+        assert_eq!(public_selections(item), [expected]);
+    }
+    assert!(
+        episodes[5..]
+            .iter()
+            .all(|item| public_selections(item).is_empty())
+    );
+}
+
+#[tokio::test]
 async fn episode_coordinates_require_the_same_series_when_the_parent_guid_is_present() {
     let series = show(
         "11",
@@ -328,6 +396,7 @@ async fn contradictory_preferences_do_not_establish_identity_or_coordinates() {
         &["tmdb://42", "tvdb://912"],
     );
     series["Preferences"] = json!({"Setting":[{"id":"showOrdering","value":"aired"}]});
+    series["SeasonType"] = json!([{"id":"aired","source":"tvdb"}]);
     let (shows, episodes) = read_addresses(
         vec![series],
         vec![episode("21", "11", "plex://episode/one", 5)],
@@ -472,7 +541,7 @@ async fn read_addresses(
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"MediaContainer":{"Metadata":shows}})),
         )
-        .expect(2)
+        .expect(3)
         .mount(&server)
         .await;
     if let Some(settings) = library_settings {
@@ -482,7 +551,7 @@ async fn read_addresses(
                 ResponseTemplate::new(200)
                     .set_body_json(json!({"MediaContainer":{"Setting":settings}})),
             )
-            .expect(2)
+            .expect(3)
             .mount(&server)
             .await;
     }

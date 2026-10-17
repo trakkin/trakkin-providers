@@ -6,11 +6,19 @@ use trakkin_provider_sdk::library::ContentAddress;
 
 use super::{PlexConnection, library::valid_key};
 use crate::{
-    mapping::{self, TMDB_REFERENCE_NAMESPACE, numeric_identifier},
+    mapping::{self, TMDB_REFERENCE_NAMESPACE, TVDB_REFERENCE_NAMESPACE, numeric_identifier},
     model::{LibrarySection, MediaItem},
 };
 
 const SERIES_AGENT: &str = "tv.plex.agents.series";
+
+#[derive(Clone, Copy)]
+enum Order {
+    TmdbAired,
+    TvdbAired,
+    TvdbDvd,
+    TvdbAbsolute,
+}
 
 struct Coordinates {
     season: u64,
@@ -20,6 +28,7 @@ struct Coordinates {
 struct BoundShow {
     guid: String,
     id: u64,
+    order: Order,
 }
 
 #[derive(Default)]
@@ -48,6 +57,42 @@ enum Preference<'a> {
     Explicit(&'a str),
 }
 
+impl Order {
+    fn basis(self) -> (&'static str, &'static str, Option<&'static str>) {
+        match self {
+            Self::TmdbAired => (TMDB_REFERENCE_NAMESPACE, "tv", None),
+            Self::TvdbAired => (TVDB_REFERENCE_NAMESPACE, "series", Some("official")),
+            Self::TvdbDvd => (TVDB_REFERENCE_NAMESPACE, "series", Some("dvd")),
+            Self::TvdbAbsolute => (TVDB_REFERENCE_NAMESPACE, "series", Some("absolute")),
+        }
+    }
+
+    fn series_ids(self, item: &MediaItem) -> impl Iterator<Item = u64> + '_ {
+        let (namespace, kind, _) = self.basis();
+        let prefix = format!("{namespace}://{kind}/");
+        mapping::alternate_ids(item)
+            .filter_map(move |reference| numeric_identifier(reference.strip_prefix(&prefix)?))
+    }
+
+    fn reference(self, show: u64) -> String {
+        let (namespace, kind, _) = self.basis();
+        format!("{namespace}://{kind}/{show}")
+    }
+
+    fn selection(self, show: u64, coordinates: Coordinates) -> String {
+        let (_, _, order) = self.basis();
+        let order = order
+            .map(|name| format!("order={name}, "))
+            .unwrap_or_default();
+        format!(
+            "{} :: episode({order}season={}, episode={})",
+            self.reference(show),
+            coordinates.season,
+            coordinates.episode
+        )
+    }
+}
+
 impl SeriesAddresses {
     pub(super) async fn read<'a>(
         connection: &PlexConnection,
@@ -63,8 +108,13 @@ impl SeriesAddresses {
                 if item.library_section_id.as_deref()? != section.key {
                     return None;
                 }
-                coordinates(item)?;
-                let key = item.grandparent_rating_key.as_deref()?;
+                let key = if item.media_type == "show" {
+                    plex_guid(item, "plex://show/")?;
+                    item.rating_key.as_str()
+                } else {
+                    coordinates(item)?;
+                    item.grandparent_rating_key.as_deref()?
+                };
                 (key.len() <= 64 && valid_key(key)).then_some(key)
             })
             .collect::<BTreeSet<_>>()
@@ -128,6 +178,15 @@ impl SeriesAddresses {
         if item.library_section_id.as_deref()? != self.section {
             return None;
         }
+        if item.media_type == "show" {
+            let show = self.shows.get(&item.rating_key)?;
+            if item.guid.as_ref()? != &show.guid
+                || show.order.series_ids(item).any(|id| id != show.id)
+            {
+                return None;
+            }
+            return Some(ContentAddress::reference(show.order.reference(show.id)));
+        }
         let coordinates = coordinates(item)?;
         let show = self.shows.get(item.grandparent_rating_key.as_ref()?)?;
         if item
@@ -137,10 +196,9 @@ impl SeriesAddresses {
         {
             return None;
         }
-        Some(ContentAddress::selection(format!(
-            "{TMDB_REFERENCE_NAMESPACE}://tv/{} :: episode(season={}, episode={})",
-            show.id, coordinates.season, coordinates.episode
-        )))
+        Some(ContentAddress::selection(
+            show.order.selection(show.id, coordinates),
+        ))
     }
 }
 
@@ -151,16 +209,21 @@ impl Show {
             Preference::Inherit => section_order?,
             Preference::Explicit(value) => value,
         };
-        if selected != "tmdbAiring" {
-            return None;
-        }
+        let order = match (selected, self.order_source(selected)?) {
+            ("tmdbAiring", None | Some("tmdb")) => Order::TmdbAired,
+            ("aired" | "tvdbAiring", Some("tvdb")) => Order::TvdbAired,
+            ("dvd" | "tvdbDvd", Some("tvdb")) => Order::TvdbDvd,
+            ("absolute" | "tvdbAbsolute", Some("tvdb")) => Order::TvdbAbsolute,
+            _ => return None,
+        };
         let id = {
-            let mut matching = series_ids(&self.native);
+            let mut matching = order.series_ids(&self.native);
             let id = matching.next()?;
             matching.all(|other| other == id).then_some(id)?
         };
         Some(BoundShow {
             id,
+            order,
             guid: self.native.guid?,
         })
     }
@@ -177,6 +240,23 @@ impl Show {
             (None, None) => Some(Preference::Inherit),
         }
     }
+
+    fn order_source(&self, selected: &str) -> Option<Option<&str>> {
+        let Some(types) = self.agent_fields.get("SeasonType") else {
+            return Some(None);
+        };
+        let mut matches = types
+            .as_array()?
+            .iter()
+            .filter(|entry| entry["id"].as_str() == Some(selected));
+        let Some(entry) = matches.next() else {
+            return Some(None);
+        };
+        if matches.next().is_some() {
+            return None;
+        }
+        entry["source"].as_str().map(Some)
+    }
 }
 
 impl<'a> Preference<'a> {
@@ -188,12 +268,6 @@ impl<'a> Preference<'a> {
             _ => None,
         }
     }
-}
-
-fn series_ids(item: &MediaItem) -> impl Iterator<Item = u64> + '_ {
-    let prefix = format!("{TMDB_REFERENCE_NAMESPACE}://tv/");
-    mapping::alternate_ids(item)
-        .filter_map(move |reference| numeric_identifier(reference.strip_prefix(&prefix)?))
 }
 
 fn coordinates(item: &MediaItem) -> Option<Coordinates> {

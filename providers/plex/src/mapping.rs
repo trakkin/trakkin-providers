@@ -128,10 +128,13 @@ fn alternates(item: &MediaItem, ordered: Option<ContentAddress>) -> Vec<ContentA
             precedence(namespace, &item.media_type),
         )
     });
-    ordered
-        .into_iter()
-        .chain(references.into_iter().map(ContentAddress::reference))
-        .collect()
+    let mut alternates = ordered.into_iter().collect::<Vec<_>>();
+    for address in references.into_iter().map(ContentAddress::reference) {
+        if !alternates.contains(&address) {
+            alternates.push(address);
+        }
+    }
+    alternates
 }
 
 fn precedence(namespace: &str, media_type: &str) -> usize {
