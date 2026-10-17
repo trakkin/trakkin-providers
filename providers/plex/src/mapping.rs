@@ -17,6 +17,7 @@ pub const PLEX_REFERENCE_NAMESPACE: &str = "tv.plex";
 pub const IMDB_REFERENCE_NAMESPACE: &str = "com.imdb";
 pub const TMDB_REFERENCE_NAMESPACE: &str = "org.themoviedb";
 pub const TVDB_REFERENCE_NAMESPACE: &str = "com.thetvdb";
+pub const MUSICBRAINZ_REFERENCE_NAMESPACE: &str = "org.musicbrainz";
 
 pub fn key(value: impl Into<String>) -> Key {
     Key {
@@ -144,6 +145,7 @@ fn precedence(namespace: &str, media_type: &str) -> usize {
             IMDB_REFERENCE_NAMESPACE,
             TVDB_REFERENCE_NAMESPACE,
         ],
+        "artist" | "album" | "track" => &[MUSICBRAINZ_REFERENCE_NAMESPACE],
         _ => &[
             TMDB_REFERENCE_NAMESPACE,
             TVDB_REFERENCE_NAMESPACE,
@@ -206,6 +208,10 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
                 numeric_identifier(identifier)?
             ),
         ),
+        "mbid" => (
+            MUSICBRAINZ_REFERENCE_NAMESPACE.to_owned(),
+            format!("{}/{}", musicbrainz_resource(media_type)?, identifier),
+        ),
         _ if reverse_dns_guid_scheme(&scheme) => {
             match scheme.as_str() {
                 TMDB_REFERENCE_NAMESPACE | TVDB_REFERENCE_NAMESPACE => {
@@ -218,6 +224,12 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
                     if video_resource(media_type, hierarchy)? != resource
                         || numeric_identifier(id).is_none()
                     {
+                        return None;
+                    }
+                }
+                MUSICBRAINZ_REFERENCE_NAMESPACE => {
+                    let (resource, id) = identifier.split_once('/')?;
+                    if musicbrainz_resource(media_type)? != resource || id.is_empty() {
                         return None;
                     }
                 }
@@ -273,6 +285,15 @@ fn reverse_dns_guid_scheme(scheme: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         })
+}
+
+fn musicbrainz_resource(media_type: &str) -> Option<&'static str> {
+    match media_type {
+        "artist" => Some("artist"),
+        "album" => Some("release-group"),
+        "track" => Some("recording"),
+        _ => None,
+    }
 }
 
 fn provider_revision<'a>(

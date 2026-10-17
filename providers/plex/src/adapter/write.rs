@@ -87,3 +87,30 @@ fn request(capabilities: Capabilities, field: &FieldValue) -> Result<&'static st
         _ => Err(Failure::unsupported()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_writes_follow_the_advertised_profile() {
+        let profiles: Vec<_> = Capabilities::for_section("artist")
+            .map(Capabilities::profile)
+            .collect();
+        assert_eq!(profiles.len(), 2);
+        let completed = FieldValue::new(field::Kind::Completed(()), value::Kind::Flag(true));
+        for media_type in ["artist", "album", "track"] {
+            let capabilities = Capabilities::for_item(media_type);
+            let profile = profiles
+                .iter()
+                .find(|profile| profile.id == capabilities.id())
+                .unwrap();
+            let writable = profile
+                .fields
+                .iter()
+                .any(|field| field.writable && field.field == completed.field);
+            assert_eq!(writable, media_type == "track");
+            assert_eq!(request(capabilities, &completed).is_ok(), writable);
+        }
+    }
+}

@@ -361,6 +361,10 @@ fn catalog_paths(section: &LibrarySection) -> Vec<(String, Option<&'static str>)
             .into_iter()
             .map(|media_type| (path.clone(), Some(media_type)))
             .collect(),
+        "artist" => ["8", "9", "10"]
+            .into_iter()
+            .map(|media_type| (path.clone(), Some(media_type)))
+            .collect(),
         _ => vec![(path, None)],
     }
 }

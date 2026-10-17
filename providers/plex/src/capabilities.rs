@@ -9,13 +9,17 @@ pub(crate) enum Capabilities {
 impl Capabilities {
     pub(crate) fn for_item(media_type: &str) -> Self {
         match media_type {
-            "movie" | "episode" => Self::Playback,
+            "movie" | "episode" | "track" => Self::Playback,
             _ => Self::ReadOnly,
         }
     }
 
     pub(crate) fn for_section(section_type: &str) -> impl Iterator<Item = Self> {
-        let leaf = (section_type == "show").then(|| Self::for_item("episode"));
+        let leaf = match section_type {
+            "show" => Some(Self::for_item("episode")),
+            "artist" => Some(Self::for_item("track")),
+            _ => None,
+        };
         std::iter::once(Self::for_item(section_type)).chain(leaf)
     }
 
