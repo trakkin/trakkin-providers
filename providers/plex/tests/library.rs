@@ -198,6 +198,230 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
     ));
 }
 
+#[tokio::test]
+async fn plex_series_uses_the_effective_tmdb_order_and_batches_show_evidence() {
+    let mut inherited = show(
+        "11",
+        "plex://show/one",
+        None,
+        &["tvdb://912", "imdb://tt0012345", "tmdb://42"],
+    );
+    inherited["Preferences"] = json!({"Setting":[{"id":"showOrdering","value":""}]});
+    let explicit = show(
+        "12",
+        "plex://show/two",
+        Some("tmdbAiring"),
+        &["tmdb://43", "tmdb://43"],
+    );
+    let tvdb = show(
+        "13",
+        "plex://show/three",
+        Some("aired"),
+        &["tmdb://44", "tvdb://913"],
+    );
+    let omitted = show("14", "plex://show/four", None, &["tmdb://45"]);
+    let group = show(
+        "15",
+        "plex://show/five",
+        Some("another-order"),
+        &["tmdb://46"],
+    );
+    let ambiguous = show(
+        "16",
+        "plex://show/six",
+        Some("tmdbAiring"),
+        &["tmdb://47", "tmdb://48"],
+    );
+    let (shows, episodes) = read_addresses(
+        vec![inherited, explicit, tvdb, omitted, group, ambiguous],
+        ["11", "11", "12", "13", "14", "15", "16"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, show)| {
+                episode(
+                    &(i + 21).to_string(),
+                    show,
+                    &format!("plex://episode/{i}"),
+                    if i == 0 { 1 } else { 5 },
+                )
+            })
+            .collect(),
+        Some(json!([{"id":"showOrdering","value":"tmdbAiring"}])),
+    )
+    .await;
+    assert_eq!(
+        alternates(&shows[0]),
+        [
+            "org.themoviedb://tv/42",
+            "com.thetvdb://series/912",
+            "com.imdb://title/tt0012345",
+            "tv.plex://show/one",
+        ]
+    );
+    assert_eq!(
+        alternates(&shows[2]),
+        [
+            "org.themoviedb://tv/44",
+            "com.thetvdb://series/913",
+            "tv.plex://show/three"
+        ]
+    );
+    assert_eq!(
+        alternates(&shows[5]),
+        [
+            "org.themoviedb://tv/47",
+            "org.themoviedb://tv/48",
+            "tv.plex://show/six"
+        ]
+    );
+    assert_eq!(
+        public_selections(&episodes[0]),
+        ["org.themoviedb://tv/42 :: episode(season=2, episode=1)"]
+    );
+    assert_eq!(
+        public_selections(&episodes[1]),
+        ["org.themoviedb://tv/42 :: episode(season=2, episode=5)"]
+    );
+    assert_eq!(
+        public_selections(&episodes[2]),
+        ["org.themoviedb://tv/43 :: episode(season=2, episode=5)"]
+    );
+    assert!(public_selections(&episodes[3]).is_empty());
+    assert_eq!(
+        public_selections(&episodes[4]),
+        ["org.themoviedb://tv/45 :: episode(season=2, episode=5)"]
+    );
+    assert!(
+        episodes[5..]
+            .iter()
+            .all(|item| public_selections(item).is_empty())
+    );
+    assert!(episodes.iter().all(|item| item.addresses.iter().any(|address| matches!(&address.location, Some(content_address::Location::Selection(selection)) if selection.starts_with("\"dev.trakkin.plex://")))));
+}
+
+#[tokio::test]
+async fn episode_coordinates_require_the_same_series_when_the_parent_guid_is_present() {
+    let series = show(
+        "11",
+        "plex://show/current",
+        Some("tmdbAiring"),
+        &["tmdb://42"],
+    );
+    let mut matching = episode("21", "11", "plex://episode/one", 1);
+    matching["grandparentGuid"] = json!("plex://show/current");
+    let mut stale = episode("22", "11", "plex://episode/two", 2);
+    stale["grandparentGuid"] = json!("plex://show/previous");
+    let (_, episodes) = read_addresses(vec![series], vec![matching, stale], None).await;
+    assert_eq!(
+        public_selections(&episodes[0]),
+        ["org.themoviedb://tv/42 :: episode(season=2, episode=1)"]
+    );
+    assert_eq!(alternates(&episodes[1]), ["tv.plex://episode/two"]);
+}
+
+#[tokio::test]
+async fn contradictory_preferences_do_not_establish_identity_or_coordinates() {
+    let mut series = show(
+        "11",
+        "plex://show/one",
+        Some("tmdbAiring"),
+        &["tmdb://42", "tvdb://912"],
+    );
+    series["Preferences"] = json!({"Setting":[{"id":"showOrdering","value":"aired"}]});
+    let (shows, episodes) = read_addresses(
+        vec![series],
+        vec![episode("21", "11", "plex://episode/one", 5)],
+        None,
+    )
+    .await;
+    assert_eq!(
+        alternates(&shows[0]),
+        [
+            "org.themoviedb://tv/42",
+            "com.thetvdb://series/912",
+            "tv.plex://show/one"
+        ]
+    );
+    assert!(public_selections(&episodes[0]).is_empty());
+}
+
+#[tokio::test]
+async fn losing_readable_order_evidence_preserves_the_item_but_changes_its_revision() {
+    let shows = vec![show("11", "plex://show/one", Some(""), &["tmdb://42"])];
+    let episodes = vec![episode("21", "11", "plex://episode/one", 5)];
+    let (confirmed_shows, confirmed) = read_addresses(
+        shows.clone(),
+        episodes.clone(),
+        Some(json!([{"id":"showOrdering","value":"tmdbAiring"}])),
+    )
+    .await;
+    let (unknown_shows, unknown) = read_addresses(shows, episodes, None).await;
+    assert_eq!(confirmed_shows, unknown_shows);
+    assert_eq!(public_selections(&confirmed[0]).len(), 1);
+    assert!(public_selections(&unknown[0]).is_empty());
+    assert_eq!(unknown[0].key, confirmed[0].key);
+    assert_ne!(
+        unknown[0].state.as_ref().unwrap().revision,
+        confirmed[0].state.as_ref().unwrap().revision
+    );
+}
+
+#[tokio::test]
+async fn tmdb_video_coordinates_preserve_season_zero_and_unknown_completion() {
+    let mut first = episode("21", "11", "plex://episode/first", 1);
+    first["parentIndex"] = json!(1);
+    first["viewCount"] = json!(1);
+    let mut special = episode("22", "11", "plex://episode/special", 1);
+    special["parentIndex"] = json!(0);
+    let (_, items) = read_addresses(
+        vec![show(
+            "11",
+            "plex://show/example",
+            Some("tmdbAiring"),
+            &["tmdb://290154"],
+        )],
+        vec![first, special],
+        None,
+    )
+    .await;
+    for (item, season, watched) in [(&items[0], 1, Some(true)), (&items[1], 0, None)] {
+        assert_eq!(
+            public_selections(item),
+            [format!(
+                "org.themoviedb://tv/290154 :: episode(season={season}, episode=1)"
+            )]
+        );
+        let fields = &item.state.as_ref().unwrap().fields;
+        assert_eq!(
+            fields
+                .iter()
+                .filter(|v| matches!(
+                    v.field.as_ref().and_then(|f| f.kind.as_ref()),
+                    Some(field::Kind::Completed(()))
+                ))
+                .find_map(|field| match field.value.as_ref()?.kind {
+                    Some(value::Kind::Flag(flag)) => Some(flag),
+                    _ => None,
+                }),
+            watched
+        );
+    }
+}
+
+fn show(key: &str, guid: &str, order: Option<&str>, ids: &[&str]) -> serde_json::Value {
+    let mut item = json!({"ratingKey":key,"librarySectionID":1,"type":"show","title":"Fixture series","guid":guid,
+        "Guid":ids.iter().map(|id| json!({"id":id})).collect::<Vec<_>>()});
+    if let Some(order) = order {
+        item["showOrdering"] = json!(order);
+    }
+    item
+}
+
+fn episode(key: &str, show: &str, guid: &str, index: u32) -> serde_json::Value {
+    json!({"ratingKey":key,"librarySectionID":1,"type":"episode","title":"Fixture episode","guid":guid,
+        "parentRatingKey":"10","grandparentRatingKey":show,"parentIndex":2,"index":index})
+}
+
 fn alternates(item: &Item) -> Vec<&str> {
     use content_address::Location;
     item.alternates
@@ -207,4 +431,102 @@ fn alternates(item: &Item) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+fn public_selections(item: &Item) -> Vec<&str> {
+    item.alternates
+        .iter()
+        .filter_map(|address| match &address.location {
+            Some(content_address::Location::Selection(selection)) => Some(selection.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn read_addresses(
+    shows: Vec<serde_json::Value>,
+    episodes: Vec<serde_json::Value>,
+    library_settings: Option<serde_json::Value>,
+) -> (Vec<Item>, Vec<Item>) {
+    let server = MockServer::start().await;
+    for (kind, items) in [("2", &shows[..]), ("3", &[]), ("4", &episodes[..])] {
+        Mock::given(method("GET"))
+            .and(path("/library/sections/1/all"))
+            .and(query_param("type", kind))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"MediaContainer":{"totalSize":items.len(),"Metadata":items}}),
+            ))
+            .mount(&server)
+            .await;
+    }
+    let mut show_keys = shows
+        .iter()
+        .map(|show| show["ratingKey"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    show_keys.sort_unstable();
+    let show_keys = show_keys.join(",");
+    Mock::given(method("GET"))
+        .and(path(format!("/library/metadata/{show_keys}")))
+        .and(query_param("includeGuids", "1"))
+        .and(query_param("includePreferences", "1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"MediaContainer":{"Metadata":shows}})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    if let Some(settings) = library_settings {
+        Mock::given(method("GET"))
+            .and(path("/library/sections/1/prefs"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"MediaContainer":{"Setting":settings}})),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+    }
+    for item in episodes.iter().chain(&shows) {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/library/metadata/{}",
+                item["ratingKey"].as_str().unwrap()
+            )))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"MediaContainer":{"Metadata":[item]}})),
+            )
+            .mount(&server)
+            .await;
+    }
+    let adapter = open(
+        &server,
+        json!({"key":"1","title":"Shows","type":"show","agent":"tv.plex.agents.series"}),
+    )
+    .await;
+    let source = Key::new("plex", "library:1");
+    let shows = adapter.list_items(source.clone(), None, 50).await.unwrap();
+    let seasons = adapter
+        .list_items(source.clone(), shows.cursor, 50)
+        .await
+        .unwrap();
+    let scanned = adapter
+        .list_items(source.clone(), seasons.cursor, 50)
+        .await
+        .unwrap();
+    let expected = scanned.items.iter().chain(&shows.items).collect::<Vec<_>>();
+    let refreshed = adapter
+        .get_items(
+            source,
+            expected.iter().map(|item| item.key.clone()).collect(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refreshed.items.len(), expected.len());
+    for (actual, expected) in refreshed.items.iter().zip(expected) {
+        assert!(
+            matches!(&actual.outcome, Some(item_result::Outcome::Found(item)) if item == expected)
+        );
+    }
+    (shows.items, scanned.items)
 }

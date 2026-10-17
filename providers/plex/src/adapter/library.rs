@@ -4,6 +4,7 @@ use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{
     PlexAdapter, PlexConnection, catalog_paths,
+    episode_address::SeriesAddresses,
     errors::{native_failure, source_failure},
     next_page_offset,
 };
@@ -111,11 +112,12 @@ impl LibraryProvider for PlexAdapter {
                 "Plex returned an item outside the requested library",
             ));
         }
+        let addresses = SeriesAddresses::read(&connection, &section, &page.metadata).await;
         let server = &connection.server.machine_identifier;
         let items = page
             .metadata
             .iter()
-            .map(|item| mapping::item(item, server))
+            .map(|item| mapping::item(item, server, addresses.address(item)))
             .collect();
         let done = cursor.path == paths.len();
         Ok(ItemPage {
@@ -130,15 +132,30 @@ impl LibraryProvider for PlexAdapter {
         let section = Self::resolve_source_section(&connection, &source)
             .await
             .map_err(source_failure)?;
-        let mut items = Vec::with_capacity(keys.len());
+        let mut observed = Vec::with_capacity(keys.len());
         for key in keys {
-            let result = match get(&connection, &section, &key).await {
-                Ok(Some(item)) => ItemResult::found(item),
-                Ok(None) => ItemResult::absent(key),
-                Err(failure) => ItemResult::unavailable(key, failure),
-            };
-            items.push(result);
+            let item = get_native(&connection, &section, &key).await;
+            observed.push((key, item));
         }
+        let addresses = SeriesAddresses::read(
+            &connection,
+            &section,
+            observed
+                .iter()
+                .filter_map(|(_, result)| result.as_ref().ok()?.as_ref()),
+        )
+        .await;
+        let server = &connection.server.machine_identifier;
+        let items = observed
+            .into_iter()
+            .map(|(key, result)| match result {
+                Ok(Some(item)) => {
+                    ItemResult::found(mapping::item(&item, server, addresses.address(&item)))
+                }
+                Ok(None) => ItemResult::absent(key),
+                Err(error) => ItemResult::unavailable(key, error),
+            })
+            .collect();
         Ok(Items { items })
     }
 
@@ -163,6 +180,30 @@ pub(super) async fn get(
     section: &LibrarySection,
     key: &str,
 ) -> Result<Option<Item>> {
+    let Some(item) = get_native(connection, section, key).await? else {
+        return Ok(None);
+    };
+    Ok(Some(map_item(connection, section, &item).await))
+}
+
+pub(super) async fn map_item(
+    connection: &PlexConnection,
+    section: &LibrarySection,
+    item: &MediaItem,
+) -> Item {
+    let addresses = SeriesAddresses::read(connection, section, [item]).await;
+    mapping::item(
+        item,
+        &connection.server.machine_identifier,
+        addresses.address(item),
+    )
+}
+
+async fn get_native(
+    connection: &PlexConnection,
+    section: &LibrarySection,
+    key: &str,
+) -> Result<Option<MediaItem>> {
     if !valid_key(key) {
         return Err(Failure::invalid("invalid Plex item key"));
     }
@@ -183,10 +224,7 @@ pub(super) async fn get(
         && supports_item(section, item)
         && item.library_section_id.as_deref() == Some(section.key.as_str())
     {
-        return Ok(Some(mapping::item(
-            item,
-            &connection.server.machine_identifier,
-        )));
+        return Ok(Some(item.clone()));
     }
     Err(Failure::new(
         FailureKind::InvalidData,
@@ -200,7 +238,7 @@ fn supports_item(section: &LibrarySection, item: &MediaItem) -> bool {
         && Capabilities::for_section(&section.media_type).any(|profile| profile == capabilities)
 }
 
-fn valid_key(key: &str) -> bool {
+pub(super) fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key
             .bytes()

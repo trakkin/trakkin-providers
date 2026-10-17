@@ -1,6 +1,7 @@
 mod accounts;
 mod authentication;
 mod configuration;
+mod episode_address;
 mod errors;
 mod library;
 mod write;

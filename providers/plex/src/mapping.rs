@@ -47,9 +47,13 @@ pub fn term(namespace: &str, name: impl Into<String>) -> Term {
     }
 }
 
-pub(crate) fn item(item: &MediaItem, server: &str) -> library::Item {
+pub(crate) fn item(
+    item: &MediaItem,
+    server: &str,
+    ordered: Option<ContentAddress>,
+) -> library::Item {
     let addresses = addresses(item, server);
-    let alternates = alternates(item);
+    let alternates = alternates(item, ordered);
     let capabilities = Capabilities::for_item(&item.media_type);
     let state = state(item, addresses.iter().chain(&alternates), capabilities);
     library::Item {
@@ -106,7 +110,7 @@ fn addresses(item: &MediaItem, server: &str) -> Vec<ContentAddress> {
     addresses
 }
 
-fn alternates(item: &MediaItem) -> Vec<ContentAddress> {
+fn alternates(item: &MediaItem, ordered: Option<ContentAddress>) -> Vec<ContentAddress> {
     let primary = item
         .guid
         .as_deref()
@@ -124,9 +128,9 @@ fn alternates(item: &MediaItem) -> Vec<ContentAddress> {
             precedence(namespace, &item.media_type),
         )
     });
-    references
+    ordered
         .into_iter()
-        .map(ContentAddress::reference)
+        .chain(references.into_iter().map(ContentAddress::reference))
         .collect()
 }
 
@@ -149,7 +153,7 @@ fn precedence(namespace: &str, media_type: &str) -> usize {
         .unwrap_or(order.len())
 }
 
-fn alternate_ids(item: &MediaItem) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn alternate_ids(item: &MediaItem) -> impl Iterator<Item = String> + '_ {
     item.guids
         .iter()
         .filter_map(|guid| mapping_unit(&guid.id, &item.media_type))
@@ -230,7 +234,7 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
     NativeRef::is_valid(&reference).then_some(reference)
 }
 
-fn numeric_identifier(text: &str) -> Option<u64> {
+pub(crate) fn numeric_identifier(text: &str) -> Option<u64> {
     let id: u64 = text.parse().ok()?;
     (id > 0 && id.to_string() == text).then_some(id)
 }
@@ -340,7 +344,7 @@ mod tests {
     }
 
     fn locations(item: &MediaItem) -> Vec<String> {
-        alternates(item)
+        alternates(item, None)
             .into_iter()
             .filter_map(|address| match address.location? {
                 Location::Reference(text) | Location::Selection(text) => Some(text),
@@ -386,7 +390,7 @@ mod tests {
     #[test]
     fn losing_a_confirmed_zero_play_count_changes_the_write_revision() {
         let mut native = media("movie", "plex://movie/abc", &[]);
-        let revision = |native: &MediaItem| item(native, "home").state.unwrap().revision;
+        let revision = |native: &MediaItem| item(native, "home", None).state.unwrap().revision;
         native.view_count = Some(0);
         let unwatched = revision(&native);
         native.view_count = None;
