@@ -43,12 +43,10 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     }
     if let Some(entry) = &entry {
         variables.insert("id".into(), json!(entry.id));
-        if !variables.contains_key("status") {
-            // AniList keeps a title in the plans, or on hold, when only its progress changes.
-            let status = match entry.status.as_deref() {
-                Some("REPEATING") => "REPEATING",
-                _ => "CURRENT",
-            };
+        if variables.contains_key("progress")
+            && !variables.contains_key("status")
+            && let Some(status) = entry.status.as_ref()
+        {
             variables.insert("status".into(), json!(status));
         }
     } else {
@@ -116,7 +114,9 @@ fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
             }
             Ok(("progress", json!(count)))
         }
-        (Some(Field::Completed(())), Some(Value::Flag(true))) => Ok(("status", json!("COMPLETED"))),
+        (Some(Field::Status(())), Some(Value::Status(status))) => {
+            Ok(("status", json!(mapping::native_status(*status)?)))
+        }
         _ => Err(Failure::unsupported()),
     }
 }

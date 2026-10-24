@@ -32,7 +32,7 @@ impl LibraryProvider for AniListAdapter {
     async fn describe(&self, source: Key) -> Result<Profile> {
         use field::Kind::*;
         self.source(&source).await?;
-        let fields = [Progress(PROGRESS_AXIS.into()), Completed(())]
+        let fields = [Progress(PROGRESS_AXIS.into()), Status(())]
             .into_iter()
             .map(|kind| FieldProfile {
                 field: Some(Field::new(kind)),
@@ -53,6 +53,7 @@ impl LibraryProvider for AniListAdapter {
                 atomic: false,
                 deduplicates_operations: false,
             }),
+            ..Default::default()
         })
     }
 

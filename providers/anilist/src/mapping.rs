@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use trakkin_provider_sdk::library::{self, Extent, Key, field, value};
+use trakkin_provider_sdk::library::{self, Extent, Key, Status, field, value};
 
 use crate::model::{ListEntry, Media as NativeMedia};
 
@@ -9,6 +9,31 @@ pub const ANILIST: &str = "co.anilist";
 pub(crate) const MEDIA_TYPE: &str = "ANIME";
 pub(crate) const CAPABILITY_PROFILE: &str = "episode-progress";
 pub(crate) const PROGRESS_AXIS: &str = "episode";
+
+const STATUSES: [(Status, &str); 6] = [
+    (Status::Active, "CURRENT"),
+    (Status::Planning, "PLANNING"),
+    (Status::Paused, "PAUSED"),
+    (Status::Dropped, "DROPPED"),
+    (Status::Completed, "COMPLETED"),
+    (Status::Repeating, "REPEATING"),
+];
+
+pub(crate) fn native_status(status: i32) -> library::Result<&'static str> {
+    STATUSES
+        .into_iter()
+        .find_map(|(key, name)| (key as i32 == status).then_some(name))
+        .ok_or_else(library::Failure::unsupported)
+}
+
+impl ListEntry {
+    fn status(&self) -> Option<Status> {
+        let native = self.status.as_deref()?;
+        STATUSES
+            .into_iter()
+            .find_map(|(key, name)| (name == native).then_some(key))
+    }
+}
 
 pub fn reference(id: u32) -> String {
     format!("{ANILIST}://media/{id}")
@@ -79,10 +104,10 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             value::Kind::Count(progress),
         ));
     }
-    if let Some(status) = entry.status.as_deref() {
+    if let Some(status) = entry.status() {
         fields.push(Observation::new(
-            field::Kind::Completed(()),
-            value::Kind::Flag(matches!(status, "COMPLETED" | "REPEATING")),
+            field::Kind::Status(()),
+            value::Kind::Status(status as i32),
         ));
     }
     let revision = hex::encode(Sha256::digest(
