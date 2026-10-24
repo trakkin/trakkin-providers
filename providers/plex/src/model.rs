@@ -88,6 +88,7 @@ pub struct MediaItem {
     pub updated_at: Option<i64>,
     pub index: Option<i64>,
     pub parent_index: Option<i64>,
+    pub user_rating: Option<f64>,
     pub view_count: Option<i64>,
     pub view_offset: Option<i64>,
     pub last_viewed_at: Option<i64>,

@@ -1,10 +1,11 @@
-mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $status: MediaListStatus) {
-  SaveMediaListEntry(id: $id, mediaId: $mediaId, progress: $progress, status: $status) {
+mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $scoreRaw: Int, $status: MediaListStatus) {
+  SaveMediaListEntry(id: $id, mediaId: $mediaId, progress: $progress, scoreRaw: $scoreRaw, status: $status) {
     id
     userId
     mediaId
     status
     progress
+    score(format: POINT_100)
     updatedAt
     media {
       id

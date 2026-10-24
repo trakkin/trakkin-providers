@@ -45,24 +45,49 @@ async fn open(server: &MockServer, section: serde_json::Value) -> PlexAdapter {
 }
 
 #[tokio::test]
-async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
+async fn interrupted_multi_field_mutation_reports_uncertainty_without_replaying_the_first_call() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
     use trakkin_provider_sdk::library::{FieldValue, Write, field, write_result};
     let server = MockServer::start().await;
+    let played = Arc::new(AtomicBool::new(false));
     Mock::given(method("GET"))
         .and(path("/library/metadata/3"))
         .and(header("x-plex-token", "fixture"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"MediaContainer":{"Metadata":[{
-                "ratingKey": "3", "librarySectionID": "1", "type": "movie", "title": "Film",
-                "viewCount": 0
-            }]}}),
-        ))
+        .respond_with({
+            let played = played.clone();
+            move |_: &wiremock::Request| {
+                let movie = json!({
+                    "ratingKey": "3", "librarySectionID": "1", "type": "movie", "title": "Film",
+                    "viewCount": usize::from(played.load(Ordering::SeqCst))
+                });
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"MediaContainer":{"Metadata":[movie]}}))
+            }
+        })
         .expect(2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/:/scrobble"))
         .and(query_param("key", "3"))
+        .respond_with({
+            let played = played.clone();
+            move |_: &wiremock::Request| {
+                played.store(true, Ordering::SeqCst);
+                ResponseTemplate::new(200)
+            }
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/:/rate"))
+        .and(query_param("key", "3"))
+        .and(query_param("rating", "8.5"))
         .respond_with(ResponseTemplate::new(503))
         .expect(1)
         .mount(&server)
@@ -70,10 +95,11 @@ async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
     let adapter = open(&server, json!({"key":"1","title":"Films","type":"movie"})).await;
     let source = Key::new("plex", "library:1");
     let done = FieldValue::new(field::Kind::Completed(()), value::Kind::Flag(true));
+    let rating = FieldValue::new(field::Kind::Rating(()), value::Kind::Rating("8.5".into()));
     let write = Write {
         operation: trakkin_provider_sdk::library::Operation::Update as i32,
         item: "3".into(),
-        fields: vec![done.clone()],
+        fields: vec![done.clone(), rating.clone()],
         ..Default::default()
     };
     let batch = adapter.write(source.clone(), vec![write]).await.unwrap();
@@ -89,9 +115,14 @@ async fn interrupted_mutation_reports_uncertainty_without_replaying_the_call() {
     assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
     let fields = &item.state.as_ref().unwrap().fields;
     assert!(
-        !fields
+        fields
             .iter()
             .any(|field| field.field == done.field && field.value == done.value)
+    );
+    assert!(
+        !fields
+            .iter()
+            .any(|field| field.field == rating.field && field.value == rating.value)
     );
 }
 

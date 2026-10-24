@@ -2,7 +2,10 @@ use reqwest::Method;
 use trakkin_provider_sdk::library::*;
 
 use super::{PlexConnection, errors::native_failure, library::get};
-use crate::{capabilities::Capabilities, model::LibrarySection};
+use crate::{
+    capabilities::{Capabilities, rating_scale},
+    model::LibrarySection,
+};
 
 const LIBRARY: &str = "com.plexapp.plugins.library";
 
@@ -48,8 +51,11 @@ async fn execute(
     if requests.is_empty() {
         return Ok(WriteResult::unchanged(current));
     }
-    let query = [("key", write.item.as_str()), ("identifier", LIBRARY)];
-    for path in requests {
+    for (path, rating) in requests {
+        let mut query = vec![("key", write.item.as_str()), ("identifier", LIBRARY)];
+        if let Some(rating) = &rating {
+            query.push(("rating", rating));
+        }
         if let Err(error) = connection
             .client
             .send_with_query(Method::GET, path, &query)
@@ -71,19 +77,33 @@ async fn execute(
     })
 }
 
-fn request(capabilities: Capabilities, field: &FieldValue) -> Result<&'static str> {
+fn request(
+    capabilities: Capabilities,
+    field: &FieldValue,
+) -> Result<(&'static str, Option<String>)> {
     let kind = field.field.as_ref().and_then(|field| field.kind.as_ref());
     let value = field.value.as_ref().and_then(|value| value.kind.as_ref());
     match (kind, value) {
         (Some(field::Kind::Completed(())), Some(value::Kind::Flag(watched)))
             if capabilities.tracks_plays() =>
         {
-            Ok(if *watched {
-                "/:/scrobble"
-            } else {
-                "/:/unscrobble"
-            })
+            Ok((
+                if *watched {
+                    "/:/scrobble"
+                } else {
+                    "/:/unscrobble"
+                },
+                None,
+            ))
         }
+        (Some(field::Kind::Rating(())), Some(value::Kind::Rating(rating))) => {
+            let scale = rating_scale();
+            let rating = scale.convert(rating, &scale).ok_or_else(|| {
+                Failure::invalid("Plex rating must be between 0.1 and 10 in steps of 0.1")
+            })?;
+            Ok(("/:/rate", Some(rating)))
+        }
+        (Some(field::Kind::Rating(())), None) => Ok(("/:/rate", Some("-1".into()))),
         _ => Err(Failure::unsupported()),
     }
 }

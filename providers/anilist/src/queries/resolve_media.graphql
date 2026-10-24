@@ -15,6 +15,7 @@ query ResolveMedia($id: Int!) {
       mediaId
       status
       progress
+      score(format: POINT_100)
       updatedAt
     }
   }

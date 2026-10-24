@@ -110,9 +110,25 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             value::Kind::Status(status as i32),
         ));
     }
+    if let Some(score) = &entry.score {
+        fields.push(if score.as_f64() == Some(0.0) {
+            Observation::empty(field::Kind::Rating(()))
+        } else {
+            Observation::new(
+                field::Kind::Rating(()),
+                value::Kind::Rating(score.to_string()),
+            )
+        });
+    }
     let revision = hex::encode(Sha256::digest(
-        serde_json::to_vec(&(entry.id, entry.progress, &entry.status, entry.updated_at))
-            .expect("native state serializes"),
+        serde_json::to_vec(&(
+            entry.id,
+            entry.progress,
+            &entry.score,
+            &entry.status,
+            entry.updated_at,
+        ))
+        .expect("native state serializes"),
     ));
     library::State {
         tracked: true,

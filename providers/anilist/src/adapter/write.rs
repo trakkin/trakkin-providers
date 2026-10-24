@@ -114,6 +114,17 @@ fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
             }
             Ok(("progress", json!(count)))
         }
+        (Some(Field::Rating(())), Some(Value::Rating(rating))) => {
+            let rating = rating
+                .parse::<u32>()
+                .ok()
+                .filter(|rating| (1..=100).contains(rating))
+                .ok_or_else(|| {
+                    Failure::invalid("AniList rating must be an integer from 1 through 100")
+                })?;
+            Ok(("scoreRaw", json!(rating)))
+        }
+        (Some(Field::Rating(())), None) => Ok(("scoreRaw", json!(0))),
         (Some(Field::Status(())), Some(Value::Status(status))) => {
             Ok(("status", json!(mapping::native_status(*status)?)))
         }

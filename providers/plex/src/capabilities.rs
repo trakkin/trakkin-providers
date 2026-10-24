@@ -1,8 +1,8 @@
-use trakkin_provider_sdk::library::{CapabilityProfile, Field, FieldProfile, field};
+use trakkin_provider_sdk::library::{CapabilityProfile, Field, FieldProfile, RatingScale, field};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Capabilities {
-    ReadOnly,
+    Rating,
     Playback,
 }
 
@@ -10,7 +10,7 @@ impl Capabilities {
     pub(crate) fn for_item(media_type: &str) -> Self {
         match media_type {
             "movie" | "episode" | "track" => Self::Playback,
-            _ => Self::ReadOnly,
+            _ => Self::Rating,
         }
     }
 
@@ -25,7 +25,7 @@ impl Capabilities {
 
     pub(crate) fn id(self) -> &'static str {
         match self {
-            Self::ReadOnly => "read-only",
+            Self::Rating => "rating",
             Self::Playback => "playback",
         }
     }
@@ -35,11 +35,17 @@ impl Capabilities {
     }
 
     pub(crate) fn profile(self) -> CapabilityProfile {
-        let mut fields = Vec::new();
+        let mut fields = vec![FieldProfile {
+            field: Some(Field::new(field::Kind::Rating(()))),
+            writable: true,
+            clearable: true,
+            scale: Some(rating_scale()),
+        }];
         if self.tracks_plays() {
             fields.push(FieldProfile {
                 field: Some(Field::new(field::Kind::Completed(()))),
                 writable: true,
+                ..Default::default()
             });
         }
         CapabilityProfile {
@@ -47,5 +53,14 @@ impl Capabilities {
             fields,
             creatable: false,
         }
+    }
+}
+
+pub(crate) fn rating_scale() -> RatingScale {
+    RatingScale {
+        minimum: "0".into(),
+        maximum: "10".into(),
+        step: "0.1".into(),
+        minimum_exclusive: true,
     }
 }

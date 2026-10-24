@@ -84,6 +84,14 @@ fn state<'a>(
             value::Kind::Flag(count > 0),
         ));
     }
+    match item.user_rating {
+        Some(0.0) => fields.push(Observation::empty(field::Kind::Rating(()))),
+        Some(rating) if rating > 0.0 && rating <= 10.0 => fields.push(Observation::new(
+            field::Kind::Rating(()),
+            value::Kind::Rating(rating.to_string()),
+        )),
+        _ => {}
+    }
     library::State {
         tracked: true,
         fields,
@@ -311,6 +319,10 @@ fn provider_revision<'a>(
         if let Some(value) = value {
             hash.update(value.to_le_bytes());
         }
+    }
+    if let Some(rating) = item.user_rating {
+        hash.update([0]);
+        hash.update(rating.to_bits().to_le_bytes());
     }
     for address in addresses {
         let (tag, text) = match &address.location {

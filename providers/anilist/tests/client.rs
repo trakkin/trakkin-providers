@@ -59,7 +59,7 @@ async fn graphql_errors_and_null_data_never_become_partial_success_or_leak_paylo
 
 #[tokio::test]
 async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion_boundary() {
-    let entry = json!({"id":11,"userId":12,"mediaId":13,"status":null,"progress":null,"updatedAt":null,
+    let entry = json!({"id":11,"userId":12,"mediaId":13,"status":null,"progress":null,"score":null,"updatedAt":null,
         "media":{"id":13,"type":"ANIME","episodes":null,"status":"RELEASING","title":{"userPreferred":"Title","romaji":null,"english":null}}});
     let server = MockServer::start().await;
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":{"MediaListCollection":{
@@ -71,6 +71,7 @@ async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion
     assert!(!next);
     assert_eq!(entries[0].progress, None);
     assert_eq!(entries[0].status, None);
+    assert_eq!(entries[0].score, None);
     let mut foreign = entry.clone();
     foreign["userId"] = json!(99);
     for collection in [
