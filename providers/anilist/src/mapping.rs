@@ -133,6 +133,26 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             )
         });
     }
+    for (kind, date) in [
+        (field::Kind::Started(()), &entry.started_at),
+        (field::Kind::Finished(()), &entry.completed_at),
+    ] {
+        if let Some(date) = date {
+            if let (Some(year), Some(month), Some(day)) = (date.year, date.month, date.day) {
+                if let Ok(date) = trakkin_provider_sdk::common::CalendarDate::new(year, month, day)
+                {
+                    fields.push(Observation::new(
+                        kind,
+                        value::Kind::Moment(library::Moment {
+                            kind: Some(library::moment::Kind::Date(date)),
+                        }),
+                    ));
+                }
+            } else if date.year.is_none() && date.month.is_none() && date.day.is_none() {
+                fields.push(Observation::empty(kind));
+            }
+        }
+    }
     let revision = hex::encode(Sha256::digest(
         serde_json::to_vec(&(
             entry.id,
@@ -140,6 +160,8 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             &entry.score,
             &entry.status,
             entry.repeat,
+            &entry.started_at,
+            &entry.completed_at,
             entry.updated_at,
         ))
         .expect("native state serializes"),

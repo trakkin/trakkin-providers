@@ -17,7 +17,16 @@ pub struct ListEntry {
     pub score: Option<serde_json::Number>,
     pub repeat: Option<u32>,
     pub updated_at: Option<i64>,
+    pub started_at: Option<FuzzyDate>,
+    pub completed_at: Option<FuzzyDate>,
     pub media: Option<Media>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct FuzzyDate {
+    pub year: Option<i32>,
+    pub month: Option<i32>,
+    pub day: Option<i32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

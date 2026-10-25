@@ -146,6 +146,21 @@ fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
             }
             Ok(("repeat", json!(repeats)))
         }
+        (Some(Field::Started(()) | Field::Finished(())), value) => {
+            let key = if matches!(field, Some(Field::Started(()))) {
+                "startedAt"
+            } else {
+                "completedAt"
+            };
+            let date = match value {
+                Some(Value::Moment(Moment {
+                    kind: Some(moment::Kind::Date(date)),
+                })) => json!({ "year": date.year, "month": date.month, "day": date.day }),
+                None => json!({ "year": null, "month": null, "day": null }),
+                _ => return Err(Failure::unsupported()),
+            };
+            Ok((key, date))
+        }
         _ => Err(Failure::unsupported()),
     }
 }

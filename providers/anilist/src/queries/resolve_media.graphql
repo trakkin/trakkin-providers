@@ -18,6 +18,16 @@ query ResolveMedia($id: Int!) {
       score(format: POINT_100)
       repeat
       updatedAt
+      startedAt {
+        year
+        month
+        day
+      }
+      completedAt {
+        year
+        month
+        day
+      }
     }
   }
 }

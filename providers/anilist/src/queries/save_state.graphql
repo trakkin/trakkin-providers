@@ -1,4 +1,13 @@
-mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $scoreRaw: Int, $status: MediaListStatus, $repeat: Int) {
+mutation SaveState(
+  $id: Int
+  $mediaId: Int
+  $progress: Int
+  $scoreRaw: Int
+  $status: MediaListStatus
+  $repeat: Int
+  $startedAt: FuzzyDateInput
+  $completedAt: FuzzyDateInput
+) {
   SaveMediaListEntry(
     id: $id
     mediaId: $mediaId
@@ -6,6 +15,8 @@ mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $scoreRaw: Int, $sta
     scoreRaw: $scoreRaw
     status: $status
     repeat: $repeat
+    startedAt: $startedAt
+    completedAt: $completedAt
   ) {
     id
     userId
@@ -15,6 +26,16 @@ mutation SaveState($id: Int, $mediaId: Int, $progress: Int, $scoreRaw: Int, $sta
     score(format: POINT_100)
     repeat
     updatedAt
+    startedAt {
+      year
+      month
+      day
+    }
+    completedAt {
+      year
+      month
+      day
+    }
     media {
       id
       type

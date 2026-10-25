@@ -37,6 +37,8 @@ impl LibraryProvider for AniListAdapter {
             Status(()),
             Rating(()),
             Completions(()),
+            Started(()),
+            Finished(()),
         ]
         .into_iter()
         .map(|kind| FieldProfile {
@@ -48,7 +50,7 @@ impl LibraryProvider for AniListAdapter {
             }),
             field: Some(Field::new(kind.clone())),
             writable: true,
-            clearable: matches!(kind, Rating(())),
+            clearable: matches!(kind, Rating(()) | Started(()) | Finished(())),
         })
         .collect::<Vec<_>>();
         Ok(Profile {

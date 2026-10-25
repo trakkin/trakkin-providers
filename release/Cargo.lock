@@ -593,7 +593,7 @@ checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 [[package]]
 name = "trakkin-provider-release"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=427cca30290f02ea47903a1256275f453c41ba4c#427cca30290f02ea47903a1256275f453c41ba4c"
+source = "git+https://github.com/trakkin/trakkin.git?rev=a2d473afe159bcb5559458c24ae3829da0f1d79a#a2d473afe159bcb5559458c24ae3829da0f1d79a"
 dependencies = [
  "semver",
  "serde",

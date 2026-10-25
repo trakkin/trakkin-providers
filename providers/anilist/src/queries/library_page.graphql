@@ -11,6 +11,16 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
         score(format: POINT_100)
         repeat
         updatedAt
+        startedAt {
+          year
+          month
+          day
+        }
+        completedAt {
+          year
+          month
+          day
+        }
         media {
           id
           type
