@@ -32,20 +32,25 @@ impl LibraryProvider for AniListAdapter {
     async fn describe(&self, source: Key) -> Result<Profile> {
         use field::Kind::*;
         self.source(&source).await?;
-        let fields = [Progress(PROGRESS_AXIS.into()), Status(()), Rating(())]
-            .into_iter()
-            .map(|kind| FieldProfile {
-                scale: matches!(kind, Rating(())).then(|| RatingScale {
-                    minimum: "0".into(),
-                    minimum_exclusive: true,
-                    maximum: "100".into(),
-                    step: "1".into(),
-                }),
-                field: Some(Field::new(kind.clone())),
-                writable: true,
-                clearable: matches!(kind, Rating(())),
-            })
-            .collect::<Vec<_>>();
+        let fields = [
+            Progress(PROGRESS_AXIS.into()),
+            Status(()),
+            Rating(()),
+            Completions(()),
+        ]
+        .into_iter()
+        .map(|kind| FieldProfile {
+            scale: matches!(kind, Rating(())).then(|| RatingScale {
+                minimum: "0".into(),
+                minimum_exclusive: true,
+                maximum: "100".into(),
+                step: "1".into(),
+            }),
+            field: Some(Field::new(kind.clone())),
+            writable: true,
+            clearable: matches!(kind, Rating(())),
+        })
+        .collect::<Vec<_>>();
         Ok(Profile {
             capability_profiles: vec![CapabilityProfile {
                 id: CAPABILITY_PROFILE.into(),

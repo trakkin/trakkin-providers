@@ -9,6 +9,7 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
         status
         progress
         score(format: POINT_100)
+        repeat
         updatedAt
         media {
           id

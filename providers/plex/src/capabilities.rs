@@ -47,6 +47,10 @@ impl Capabilities {
                 writable: true,
                 ..Default::default()
             });
+            fields.push(FieldProfile {
+                field: Some(Field::new(field::Kind::Completions(()))),
+                ..Default::default()
+            });
         }
         CapabilityProfile {
             id: self.id().into(),

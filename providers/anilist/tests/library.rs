@@ -35,7 +35,7 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
                 "id":10,"userId":20,"mediaId":30,"progress":5,"status":"CURRENT",
                 "media":{"id":30,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Tracked"}}
             },{
-                "id":11,"userId":20,"mediaId":32,"progress":2,"status":"REPEATING",
+                "id":11,"userId":20,"mediaId":32,"progress":2,"status":"REPEATING","repeat":0,
                 "media":{"id":32,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Repeating"}}
             }]}]}}),
         ),

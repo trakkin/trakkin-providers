@@ -83,6 +83,10 @@ fn state<'a>(
             field::Kind::Completed(()),
             value::Kind::Flag(count > 0),
         ));
+        fields.push(Observation::new(
+            field::Kind::Completions(()),
+            value::Kind::Count(count),
+        ));
     }
     match item.user_rating {
         Some(0.0) => fields.push(Observation::empty(field::Kind::Rating(()))),

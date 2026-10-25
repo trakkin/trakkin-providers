@@ -128,6 +128,70 @@ fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
         (Some(Field::Status(())), Some(Value::Status(status))) => {
             Ok(("status", json!(mapping::native_status(*status)?)))
         }
+        (Some(Field::Completions(())), Some(Value::Count(total))) => {
+            let repeats = total
+                .checked_sub(1)
+                .filter(|repeats| *repeats <= 1000)
+                .ok_or_else(|| {
+                    Failure::invalid("AniList cannot represent this total completion count")
+                })?;
+            let has_completed = item.state.as_ref().is_some_and(|state| state.fields.iter().any(|field| {
+                matches!(field.field.as_ref().and_then(|field| field.kind.as_ref()), Some(Field::Completions(())))
+                    && matches!(field.value.as_ref().and_then(|value| value.kind.as_ref()), Some(Value::Count(count)) if *count > 0)
+            }));
+            if !has_completed {
+                return Err(Failure::invalid(
+                    "AniList has not confirmed the first completion",
+                ));
+            }
+            Ok(("repeat", json!(repeats)))
+        }
         _ => Err(Failure::unsupported()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ListEntry, Media};
+
+    #[test]
+    fn completions_include_the_first_pass_only_when_established() {
+        let media: Media = serde_json::from_value(
+            json!({"id":30,"type":"ANIME","status":"FINISHED","episodes":12}),
+        )
+        .unwrap();
+        let state = |status, repeat| {
+            let entry: ListEntry = serde_json::from_value(json!({
+                "id":10,"userId":20,"mediaId":30,"status":status,"repeat":repeat,"progress":2
+            }))
+            .unwrap();
+            mapping::item(&media, Some(&entry))
+        };
+        let completion =
+            |count| FieldValue::new(field::Kind::Completions(()), value::Kind::Count(count));
+        let observed = |item: &Item, count| {
+            item.state
+                .as_ref()
+                .unwrap()
+                .fields
+                .iter()
+                .any(|v| v.confirms(&completion(count)))
+        };
+        let first = state("COMPLETED", 0);
+        assert!(observed(&first, 1));
+        assert_eq!(
+            variable(&first, &completion(1)).unwrap(),
+            ("repeat", json!(0))
+        );
+        assert_eq!(
+            variable(&first, &completion(3)).unwrap(),
+            ("repeat", json!(2))
+        );
+        assert!(variable(&first, &completion(0)).is_err());
+        let unknown = state("CURRENT", 0);
+        assert!(!observed(&unknown, 0) && !observed(&unknown, 1));
+        assert!(variable(&unknown, &completion(1)).is_err());
+        assert!(observed(&state("REPEATING", 2), 3));
     }
 }

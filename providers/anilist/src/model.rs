@@ -15,6 +15,7 @@ pub struct ListEntry {
     pub status: Option<String>,
     pub progress: Option<u32>,
     pub score: Option<serde_json::Number>,
+    pub repeat: Option<u32>,
     pub updated_at: Option<i64>,
     pub media: Option<Media>,
 }

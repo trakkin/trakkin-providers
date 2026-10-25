@@ -104,10 +104,23 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             value::Kind::Count(progress),
         ));
     }
-    if let Some(status) = entry.status() {
+    let status = entry.status();
+    if let Some(status) = status {
         fields.push(Observation::new(
             field::Kind::Status(()),
             value::Kind::Status(status as i32),
+        ));
+    }
+    if let Some(total) = entry
+        .repeat
+        .filter(|repeats| {
+            *repeats > 0 || matches!(status, Some(Status::Completed | Status::Repeating))
+        })
+        .and_then(|repeats| repeats.checked_add(1))
+    {
+        fields.push(Observation::new(
+            field::Kind::Completions(()),
+            value::Kind::Count(total),
         ));
     }
     if let Some(score) = &entry.score {
@@ -126,6 +139,7 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             entry.progress,
             &entry.score,
             &entry.status,
+            entry.repeat,
             entry.updated_at,
         ))
         .expect("native state serializes"),
