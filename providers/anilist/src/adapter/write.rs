@@ -85,6 +85,14 @@ fn variables(item: &Item, fields: &[FieldValue]) -> Result<Map<String, Json>> {
     let state = item.state.as_ref().expect("AniList items carry state");
     let mut variables = Map::new();
     for field in fields {
+        let kind = field.field.as_ref().and_then(|f| f.kind.as_ref());
+        if let Some(field::Kind::Membership(list)) = kind {
+            let member = field.value.as_ref().and_then(|v| v.kind.as_ref());
+            if list == "tracked" && member == Some(&value::Kind::Flag(true)) {
+                continue;
+            }
+            return Err(Failure::unsupported());
+        }
         if state.fields.iter().any(|old| old.confirms(field)) {
             continue;
         }

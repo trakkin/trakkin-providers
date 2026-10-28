@@ -93,11 +93,12 @@ fn state(entry: Option<&ListEntry>) -> library::State {
     use library::Observation;
     let Some(entry) = entry else {
         return library::State {
+            tracked: false,
             revision: Some("absent".into()),
-            ..Default::default()
+            fields: vec![Observation::membership("tracked", false)],
         };
     };
-    let mut fields = Vec::new();
+    let mut fields = vec![Observation::membership("tracked", true)];
     if let Some(progress) = entry.progress {
         fields.push(Observation::new(
             field::Kind::Progress(PROGRESS_AXIS.into()),
@@ -106,6 +107,10 @@ fn state(entry: Option<&ListEntry>) -> library::State {
     }
     let status = entry.status();
     if let Some(status) = status {
+        fields.push(Observation::membership(
+            "planned",
+            status == Status::Planning,
+        ));
         fields.push(Observation::new(
             field::Kind::Status(()),
             value::Kind::Status(status as i32),

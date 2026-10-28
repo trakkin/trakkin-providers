@@ -32,7 +32,7 @@ impl LibraryProvider for AniListAdapter {
     async fn describe(&self, source: Key) -> Result<Profile> {
         use field::Kind::*;
         self.source(&source).await?;
-        let fields = [
+        let mut fields = [
             Progress(PROGRESS_AXIS.into()),
             Status(()),
             Rating(()),
@@ -51,8 +51,27 @@ impl LibraryProvider for AniListAdapter {
             field: Some(Field::new(kind.clone())),
             writable: true,
             clearable: matches!(kind, Rating(()) | Started(()) | Finished(())),
+            ..Default::default()
         })
         .collect::<Vec<_>>();
+        fields.push(FieldProfile::membership(
+            "tracked",
+            ListProfile {
+                label: "Tracked".into(),
+                semantic: Some("tracked".into()),
+                ..Default::default()
+            },
+            true,
+        ));
+        fields.push(FieldProfile::membership(
+            "planned",
+            ListProfile {
+                label: "Plan to watch".into(),
+                semantic: Some("planned".into()),
+                ..Default::default()
+            },
+            false,
+        ));
         Ok(Profile {
             capability_profiles: vec![CapabilityProfile {
                 id: CAPABILITY_PROFILE.into(),

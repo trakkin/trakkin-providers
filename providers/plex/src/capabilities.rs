@@ -1,4 +1,6 @@
-use trakkin_provider_sdk::library::{CapabilityProfile, Field, FieldProfile, RatingScale, field};
+use trakkin_provider_sdk::library::{
+    CapabilityProfile, Field, FieldProfile, ListProfile, RatingScale, field,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Capabilities {
@@ -35,12 +37,23 @@ impl Capabilities {
     }
 
     pub(crate) fn profile(self) -> CapabilityProfile {
-        let mut fields = vec![FieldProfile {
-            field: Some(Field::new(field::Kind::Rating(()))),
-            writable: true,
-            clearable: true,
-            scale: Some(rating_scale()),
-        }];
+        let mut fields = vec![
+            FieldProfile {
+                field: Some(Field::new(field::Kind::Rating(()))),
+                writable: true,
+                clearable: true,
+                scale: Some(rating_scale()),
+                ..Default::default()
+            },
+            FieldProfile::membership(
+                "library",
+                ListProfile {
+                    label: "Library".into(),
+                    ..Default::default()
+                },
+                false,
+            ),
+        ];
         if self.tracks_plays() {
             fields.push(FieldProfile {
                 field: Some(Field::new(field::Kind::Completed(()))),

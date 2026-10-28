@@ -75,7 +75,7 @@ fn state<'a>(
     addresses: impl Iterator<Item = &'a ContentAddress>,
     capabilities: Capabilities,
 ) -> library::State {
-    let mut fields = Vec::new();
+    let mut fields = vec![Observation::membership("library", true)];
     if capabilities.tracks_plays()
         && let Some(count) = item.view_count.and_then(|count| u32::try_from(count).ok())
     {

@@ -3,7 +3,8 @@ use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
     library::{
-        ContentAddress, LibraryProvider, Observation, Status, content_address, field, value,
+        ContentAddress, FieldValue, LibraryProvider, Observation, Status, Write, content_address,
+        field, value, write_result,
     },
 };
 use wiremock::{
@@ -104,6 +105,84 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
     let target = &matched.matches[0].items[0];
     assert_eq!(target.capability_profile, capabilities.id);
     assert!(!target.state.as_ref().unwrap().tracked);
+}
+
+#[tokio::test]
+async fn planning_reflects_status_and_read_only_list_changes_never_create_or_update_entries() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    let source = Key::new("anilist", "anime:20");
+    let profile = adapter.describe(source.clone()).await.unwrap();
+    assert!(profile.capability_profiles[0].fields.iter().any(|field| {
+        !field.writable
+            && field
+                .list
+                .as_ref()
+                .is_some_and(|list| list.semantic.as_deref() == Some("planned") && !list.removable)
+    }));
+    graphql("SaveState")
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    for (id, status, planned) in [
+        (30, Some("PLANNING"), Some(true)),
+        (31, Some("COMPLETED"), Some(false)),
+        (32, None, None),
+    ] {
+        let entry = status.map(|status| json!({"id":id,"userId":20,"mediaId":id,"status":status}));
+        graphql("ResolveMedia")
+            .and(variables(json!({"id":id})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data":{"Media":{
+                    "id":id,"type":"ANIME","mediaListEntry":entry
+                }}})),
+            )
+            .mount(&server)
+            .await;
+        let matched = adapter
+            .lookup(source.clone(), vec![format!("co.anilist://media/{id}")])
+            .await
+            .unwrap();
+        let state = matched.matches[0].items[0].state.as_ref().unwrap();
+        let (list, member) = match planned {
+            Some(member) => {
+                assert!(
+                    state
+                        .fields
+                        .contains(&Observation::membership("planned", member))
+                );
+                ("planned", !member)
+            }
+            None => {
+                assert_eq!(state.fields, [Observation::membership("tracked", false)]);
+                ("tracked", false)
+            }
+        };
+        let result = adapter
+            .write(
+                source.clone(),
+                vec![Write {
+                    item: id.to_string(),
+                    fields: vec![FieldValue::new(
+                        field::Kind::Membership(list.into()),
+                        value::Kind::Flag(member),
+                    )],
+                    operation: if state.tracked {
+                        trakkin_provider_sdk::library::Operation::Update
+                    } else {
+                        trakkin_provider_sdk::library::Operation::Create
+                    } as i32,
+                    ..Default::default()
+                }],
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            result.results[0].outcome,
+            Some(write_result::Outcome::Rejected(_))
+        ));
+    }
 }
 
 async fn open(server: &MockServer) -> AniListAdapter {

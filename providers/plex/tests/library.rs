@@ -3,7 +3,8 @@ use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
     library::{
-        ContentAddress, Field, Item, LibraryProvider, content_address, field, item_result, value,
+        ContentAddress, Field, Item, LibraryProvider, Observation, content_address, field,
+        item_result, value,
     },
 };
 use wiremock::{
@@ -492,6 +493,7 @@ async fn tmdb_video_coordinates_preserve_season_zero_and_unknown_completion() {
             )]
         );
         let fields = &item.state.as_ref().unwrap().fields;
+        assert!(fields.contains(&Observation::membership("library", true)));
         assert_eq!(
             fields
                 .iter()
