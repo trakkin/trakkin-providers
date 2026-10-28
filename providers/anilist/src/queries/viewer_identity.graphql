@@ -2,5 +2,10 @@ query ViewerIdentity {
   Viewer {
     id
     name
+    mediaListOptions {
+      animeList {
+        customLists
+      }
+    }
   }
 }

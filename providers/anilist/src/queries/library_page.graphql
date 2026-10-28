@@ -10,6 +10,7 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
         progress
         score(format: POINT_100)
         repeat
+        customLists
         updatedAt
         startedAt {
           year

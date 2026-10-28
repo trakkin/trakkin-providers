@@ -14,6 +14,19 @@ struct Cursor {
     page: u32,
 }
 
+impl Session {
+    pub(super) async fn custom_lists(&self) -> Result<Vec<String>> {
+        let viewer = self.client.viewer().await.map_err(native_failure)?;
+        if viewer.id != self.viewer.id {
+            return Err(Failure::new(
+                FailureKind::Permission,
+                "AniList viewer changed",
+            ));
+        }
+        Ok(mapping::custom_lists(&viewer).to_vec())
+    }
+}
+
 impl AniListAdapter {
     pub(super) async fn source(&self, key: &Key) -> Result<Session> {
         let session = self.session().await?;
@@ -31,7 +44,7 @@ impl AniListAdapter {
 impl LibraryProvider for AniListAdapter {
     async fn describe(&self, source: Key) -> Result<Profile> {
         use field::Kind::*;
-        self.source(&source).await?;
+        let session = self.source(&source).await?;
         let mut fields = [
             Progress(PROGRESS_AXIS.into()),
             Status(()),
@@ -72,6 +85,17 @@ impl LibraryProvider for AniListAdapter {
             },
             false,
         ));
+        fields.extend(session.custom_lists().await?.into_iter().map(|name| {
+            FieldProfile::membership(
+                format!("custom:{name}"),
+                ListProfile {
+                    label: name,
+                    removable: true,
+                    ..Default::default()
+                },
+                true,
+            )
+        }));
         Ok(Profile {
             capability_profiles: vec![CapabilityProfile {
                 id: CAPABILITY_PROFILE.into(),

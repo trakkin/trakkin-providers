@@ -55,6 +55,13 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
     let source = Key::new("anilist", "anime:20");
     let profile = adapter.describe(source.clone()).await.unwrap();
     let capabilities = &profile.capability_profiles[0];
+    assert!(capabilities.fields.iter().any(|field| {
+        field.writable
+            && field
+                .list
+                .as_ref()
+                .is_some_and(|list| list.label == "Weekend" && list.removable)
+    }));
     let page = adapter.list_items(source.clone(), None, 50).await.unwrap();
     assert!(page.complete);
     assert!(
@@ -185,14 +192,71 @@ async fn planning_reflects_status_and_read_only_list_changes_never_create_or_upd
     }
 }
 
+#[tokio::test]
+async fn membership_changes_preserve_other_lists() {
+    let server = MockServer::start().await;
+    for (id, lists) in [
+        (30, json!({"Weekend":true, "Keep":true})),
+        (31, json!(null)),
+    ] {
+        graphql("ResolveMedia")
+            .and(variables(json!({"id":id})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data":{"Media":{
+                    "id":id,"type":"ANIME","mediaListEntry":{"id":10,"userId":20,"mediaId":id,
+                    "customLists":lists}
+                }}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    graphql("SaveState")
+        .and(variables(json!({"id":10,"customLists":["Keep"]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data":{"SaveMediaListEntry":{
+                "id":10,"userId":20,"mediaId":30,
+                "customLists":{"Weekend":false,"Keep":true}
+            }}}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let adapter = open(&server).await;
+    let key = Key::new("anilist", "anime:20");
+    let remove = FieldValue::new(
+        field::Kind::Membership("custom:Weekend".into()),
+        value::Kind::Flag(false),
+    );
+    for id in [30, 31] {
+        let result = adapter
+            .write(
+                key.clone(),
+                vec![Write {
+                    operation: trakkin_provider_sdk::library::Operation::Update as i32,
+                    item: id.to_string(),
+                    fields: vec![remove.clone()],
+                    ..Default::default()
+                }],
+            )
+            .await
+            .unwrap();
+        match &result.results[0].outcome {
+            Some(write_result::Outcome::Applied(_)) if id == 30 => {}
+            Some(write_result::Outcome::Rejected(_)) if id != 30 => {}
+            other => panic!("unexpected write result for {id}: {other:?}"),
+        }
+    }
+}
+
 async fn open(server: &MockServer) -> AniListAdapter {
     graphql("ViewerIdentity")
         .and(variables(json!({})))
         .respond_with(
             ResponseTemplate::new(200)
-                .set_body_json(json!({"data":{"Viewer":{"id":20,"name":"Owner"}}})),
+                .set_body_json(json!({"data":{"Viewer":{"id":20,"name":"Owner","mediaListOptions":{"animeList":{"customLists":["Weekend","Keep"]}}}}})),
         )
-        .expect(1)
+        .expect(1..=2)
         .mount(server)
         .await;
     let adapter = AniListAdapter::with_endpoint(server.uri());

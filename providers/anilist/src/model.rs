@@ -1,9 +1,25 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Viewer {
     pub id: u32,
     pub name: String,
+    pub media_list_options: Option<ListOptions>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListOptions {
+    pub anime_list: Option<TypeOptions>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeOptions {
+    pub custom_lists: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -16,6 +32,7 @@ pub struct ListEntry {
     pub progress: Option<u32>,
     pub score: Option<serde_json::Number>,
     pub repeat: Option<u32>,
+    pub custom_lists: Option<BTreeMap<String, bool>>,
     pub updated_at: Option<i64>,
     pub started_at: Option<FuzzyDate>,
     pub completed_at: Option<FuzzyDate>,

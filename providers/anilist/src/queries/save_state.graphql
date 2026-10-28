@@ -7,6 +7,7 @@ mutation SaveState(
   $repeat: Int
   $startedAt: FuzzyDateInput
   $completedAt: FuzzyDateInput
+  $customLists: [String]
 ) {
   SaveMediaListEntry(
     id: $id
@@ -17,6 +18,7 @@ mutation SaveState(
     repeat: $repeat
     startedAt: $startedAt
     completedAt: $completedAt
+    customLists: $customLists
   ) {
     id
     userId
@@ -25,6 +27,7 @@ mutation SaveState(
     progress
     score(format: POINT_100)
     repeat
+    customLists
     updatedAt
     startedAt {
       year

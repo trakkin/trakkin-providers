@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::library::{self, Extent, Key, Status, field, value};
 
-use crate::model::{ListEntry, Media as NativeMedia};
+use crate::model::{ListEntry, Media as NativeMedia, Viewer};
 
 pub const KEY_NAMESPACE: &str = "anilist";
 pub const ANILIST: &str = "co.anilist";
@@ -41,6 +41,15 @@ pub fn reference(id: u32) -> String {
 
 pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
+}
+
+pub(crate) fn custom_lists(viewer: &Viewer) -> &[String] {
+    viewer
+        .media_list_options
+        .as_ref()
+        .and_then(|options| options.anime_list.as_ref())
+        .and_then(|options| options.custom_lists.as_deref())
+        .unwrap_or_default()
 }
 
 fn finalized_extent(native: &NativeMedia) -> Option<u32> {
@@ -99,6 +108,13 @@ fn state(entry: Option<&ListEntry>) -> library::State {
         };
     };
     let mut fields = vec![Observation::membership("tracked", true)];
+    if let Some(lists) = &entry.custom_lists {
+        fields.extend(
+            lists
+                .iter()
+                .map(|(name, member)| Observation::membership(format!("custom:{name}"), *member)),
+        );
+    }
     if let Some(progress) = entry.progress {
         fields.push(Observation::new(
             field::Kind::Progress(PROGRESS_AXIS.into()),
@@ -167,6 +183,7 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             entry.repeat,
             &entry.started_at,
             &entry.completed_at,
+            &entry.custom_lists,
             entry.updated_at,
         ))
         .expect("native state serializes"),

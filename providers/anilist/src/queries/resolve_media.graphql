@@ -17,6 +17,7 @@ query ResolveMedia($id: Int!) {
       progress
       score(format: POINT_100)
       repeat
+      customLists
       updatedAt
       startedAt {
         year

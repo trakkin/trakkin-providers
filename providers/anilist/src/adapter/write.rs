@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value as Json, json};
 use trakkin_provider_sdk::library::*;
 
 use super::{Session, errors::native_failure};
-use crate::mapping::{self, MEDIA_TYPE, PROGRESS_AXIS};
+use crate::{
+    mapping::{self, MEDIA_TYPE, PROGRESS_AXIS},
+    model::ListEntry,
+};
 
 pub(super) async fn write(session: &Session, write: Write) -> WriteResult {
     if write.fields.is_empty() {
@@ -37,7 +42,7 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     if entry.is_none() && write.operation() != Operation::Create {
         return Err(Failure::invalid("entry creation was not requested"));
     }
-    let mut variables = variables(&before, &write.fields)?;
+    let mut variables = variables(session, &before, entry.as_ref(), &write.fields).await?;
     if variables.is_empty() && entry.is_some() {
         return Ok(WriteResult::unchanged(before));
     }
@@ -68,7 +73,18 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
         .await;
     Ok(match saved {
         Ok(entry) if entry.media_id == id => {
-            WriteResult::applied(mapping::item(&native, Some(&entry)))
+            let item = mapping::item(&native, Some(&entry));
+            if confirmed(&item, &write.fields) {
+                WriteResult::applied(item)
+            } else {
+                WriteResult::uncertain(
+                    write.item,
+                    Failure::new(
+                        FailureKind::InvalidData,
+                        "AniList did not confirm the requested changes",
+                    ),
+                )
+            }
         }
         Ok(_) => WriteResult::uncertain(
             write.item,
@@ -81,17 +97,50 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     })
 }
 
-fn variables(item: &Item, fields: &[FieldValue]) -> Result<Map<String, Json>> {
+fn confirmed(item: &Item, fields: &[FieldValue]) -> bool {
+    let Some(state) = &item.state else {
+        return false;
+    };
+    fields.iter().all(
+        |change| match change.field.as_ref().and_then(|f| f.kind.as_ref()) {
+            Some(field::Kind::Membership(_)) => {
+                state.fields.iter().any(|value| value.confirms(change))
+            }
+            _ => true,
+        },
+    )
+}
+
+async fn variables(
+    session: &Session,
+    item: &Item,
+    entry: Option<&ListEntry>,
+    fields: &[FieldValue],
+) -> Result<Map<String, Json>> {
     let state = item.state.as_ref().expect("AniList items carry state");
     let mut variables = Map::new();
+    let mut changes = BTreeMap::new();
     for field in fields {
         let kind = field.field.as_ref().and_then(|f| f.kind.as_ref());
         if let Some(field::Kind::Membership(list)) = kind {
-            let member = field.value.as_ref().and_then(|v| v.kind.as_ref());
-            if list == "tracked" && member == Some(&value::Kind::Flag(true)) {
+            let Some(value::Kind::Flag(member)) =
+                field.value.as_ref().and_then(|v| v.kind.as_ref())
+            else {
+                return Err(Failure::unsupported());
+            };
+            if list == "tracked" && *member {
                 continue;
             }
-            return Err(Failure::unsupported());
+            let name = list
+                .strip_prefix("custom:")
+                .ok_or_else(Failure::unsupported)?;
+            if entry.is_none() && !member {
+                return Err(Failure::unsupported());
+            }
+            if !state.fields.iter().any(|old| old.confirms(field)) {
+                changes.insert(name, *member);
+            }
+            continue;
         }
         if state.fields.iter().any(|old| old.confirms(field)) {
             continue;
@@ -99,7 +148,37 @@ fn variables(item: &Item, fields: &[FieldValue]) -> Result<Map<String, Json>> {
         let (key, value) = variable(item, field)?;
         variables.insert(key.into(), value);
     }
+    if !changes.is_empty() {
+        let lists = updated_lists(session, entry, changes).await?;
+        variables.insert("customLists".into(), json!(lists));
+    }
     Ok(variables)
+}
+
+async fn updated_lists(
+    session: &Session,
+    entry: Option<&ListEntry>,
+    changes: BTreeMap<&str, bool>,
+) -> Result<Vec<String>> {
+    let mut lists = match entry {
+        Some(entry) => entry
+            .custom_lists
+            .clone()
+            .ok_or_else(Failure::unsupported)?,
+        None => session
+            .custom_lists()
+            .await?
+            .into_iter()
+            .map(|name| (name, false))
+            .collect(),
+    };
+    for (name, member) in changes {
+        *lists.get_mut(name).ok_or_else(Failure::unsupported)? = member;
+    }
+    Ok(lists
+        .into_iter()
+        .filter_map(|(name, member)| member.then_some(name))
+        .collect())
 }
 
 fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
