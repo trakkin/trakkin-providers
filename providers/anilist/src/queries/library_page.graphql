@@ -10,6 +10,8 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
         progress
         score(format: POINT_100)
         repeat
+        private
+        notes
         customLists
         updatedAt
         startedAt {

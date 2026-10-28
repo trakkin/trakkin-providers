@@ -74,7 +74,7 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     Ok(match saved {
         Ok(entry) if entry.media_id == id => {
             let item = mapping::item(&native, Some(&entry));
-            if confirmed(&item, &write.fields) {
+            if confirmed(&entry, &item, &write.fields) {
                 WriteResult::applied(item)
             } else {
                 WriteResult::uncertain(
@@ -97,13 +97,14 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     })
 }
 
-fn confirmed(item: &Item, fields: &[FieldValue]) -> bool {
+fn confirmed(entry: &ListEntry, item: &Item, fields: &[FieldValue]) -> bool {
     let Some(state) = &item.state else {
         return false;
     };
     fields.iter().all(
         |change| match change.field.as_ref().and_then(|f| f.kind.as_ref()) {
-            Some(field::Kind::Membership(_)) => {
+            Some(field::Kind::Note(())) if !entry.can_write_notes() => false,
+            Some(field::Kind::Note(()) | field::Kind::Membership(_)) => {
                 state.fields.iter().any(|value| value.confirms(change))
             }
             _ => true,
@@ -144,6 +145,12 @@ async fn variables(
         }
         if state.fields.iter().any(|old| old.confirms(field)) {
             continue;
+        }
+        if matches!(kind, Some(field::Kind::Note(()))) {
+            if !entry.is_some_and(ListEntry::can_write_notes) {
+                return Err(Failure::unsupported());
+            }
+            variables.insert("private".into(), json!(true));
         }
         let (key, value) = variable(item, field)?;
         variables.insert(key.into(), value);
@@ -211,6 +218,12 @@ fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
                 })?;
             Ok(("scoreRaw", json!(rating)))
         }
+        (Some(Field::Note(())), Some(Value::Text(text)))
+            if text.chars().count() <= super::library::NOTE_LIMIT as usize =>
+        {
+            Ok(("notes", json!(text)))
+        }
+        (Some(Field::Note(())), None) => Ok(("notes", json!(""))),
         (Some(Field::Rating(())), None) => Ok(("scoreRaw", json!(0))),
         (Some(Field::Status(())), Some(Value::Status(status))) => {
             Ok(("status", json!(mapping::native_status(*status)?)))

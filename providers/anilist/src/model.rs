@@ -32,6 +32,9 @@ pub struct ListEntry {
     pub progress: Option<u32>,
     pub score: Option<serde_json::Number>,
     pub repeat: Option<u32>,
+    pub private: Option<bool>,
+    #[serde(default, deserialize_with = "note")]
+    pub notes: Option<String>,
     pub custom_lists: Option<BTreeMap<String, bool>>,
     pub updated_at: Option<i64>,
     pub started_at: Option<FuzzyDate>,
@@ -107,4 +110,10 @@ pub(crate) struct Collection {
 #[derive(Deserialize)]
 pub(crate) struct ListGroup {
     pub entries: Option<Vec<Option<ListEntry>>>,
+}
+
+fn note<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(Some(
+        Option::<String>::deserialize(deserializer)?.unwrap_or_default(),
+    ))
 }

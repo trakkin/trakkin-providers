@@ -120,13 +120,14 @@ async fn planning_reflects_status_and_read_only_list_changes_never_create_or_upd
     let adapter = open(&server).await;
     let source = Key::new("anilist", "anime:20");
     let profile = adapter.describe(source.clone()).await.unwrap();
-    assert!(profile.capability_profiles[0].fields.iter().any(|field| {
-        !field.writable
-            && field
-                .list
-                .as_ref()
-                .is_some_and(|list| list.semantic.as_deref() == Some("planned") && !list.removable)
-    }));
+    for capabilities in &profile.capability_profiles {
+        assert!(capabilities.fields.iter().any(|field| {
+            !field.writable
+                && field.list.as_ref().is_some_and(|list| {
+                    list.semantic.as_deref() == Some("planned") && !list.removable
+                })
+        }));
+    }
     graphql("SaveState")
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
@@ -193,30 +194,34 @@ async fn planning_reflects_status_and_read_only_list_changes_never_create_or_upd
 }
 
 #[tokio::test]
-async fn membership_changes_preserve_other_lists() {
+async fn membership_changes_preserve_other_lists_and_notes_require_known_privacy() {
     let server = MockServer::start().await;
-    for (id, lists) in [
-        (30, json!({"Weekend":true, "Keep":true})),
-        (31, json!(null)),
+    for (id, private, lists) in [
+        (30, true, json!({"Weekend":true, "Keep":true})),
+        (31, false, json!({"Weekend":true, "Keep":true})),
+        (32, true, json!(null)),
     ] {
         graphql("ResolveMedia")
             .and(variables(json!({"id":id})))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!({"data":{"Media":{
                     "id":id,"type":"ANIME","mediaListEntry":{"id":10,"userId":20,"mediaId":id,
-                    "customLists":lists}
+                    "private":private,"customLists":lists,"notes":"old"}
                 }}})),
             )
             .expect(1)
             .mount(&server)
             .await;
     }
+    let text = "  next\nchapter  ";
     graphql("SaveState")
-        .and(variables(json!({"id":10,"customLists":["Keep"]})))
+        .and(variables(
+            json!({"id":10,"customLists":["Keep"],"notes":text,"private":true}),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(
             json!({"data":{"SaveMediaListEntry":{
-                "id":10,"userId":20,"mediaId":30,
-                "customLists":{"Weekend":false,"Keep":true}
+                "id":10,"userId":20,"mediaId":30,"private":true,
+                "customLists":{"Weekend":false,"Keep":true},"notes":text
             }}}),
         ))
         .expect(1)
@@ -228,14 +233,19 @@ async fn membership_changes_preserve_other_lists() {
         field::Kind::Membership("custom:Weekend".into()),
         value::Kind::Flag(false),
     );
-    for id in [30, 31] {
+    let note = FieldValue::new(field::Kind::Note(()), value::Kind::Text(text.into()));
+    for (id, fields) in [
+        (30, vec![remove.clone(), note.clone()]),
+        (31, vec![note]),
+        (32, vec![remove]),
+    ] {
         let result = adapter
             .write(
                 key.clone(),
                 vec![Write {
                     operation: trakkin_provider_sdk::library::Operation::Update as i32,
                     item: id.to_string(),
-                    fields: vec![remove.clone()],
+                    fields,
                     ..Default::default()
                 }],
             )
@@ -245,6 +255,56 @@ async fn membership_changes_preserve_other_lists() {
             Some(write_result::Outcome::Applied(_)) if id == 30 => {}
             Some(write_result::Outcome::Rejected(_)) if id != 30 => {}
             other => panic!("unexpected write result for {id}: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn clearing_a_private_note_needs_explicit_confirmation() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    for id in [30, 31] {
+        let mut entry = json!({"id":id,"userId":20,"mediaId":id,"private":true,"notes":"old"});
+        graphql("ResolveMedia")
+            .and(variables(json!({"id":id})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data":{"Media":{
+                    "id":id,"type":"ANIME","mediaListEntry":entry
+                }}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        if id == 30 {
+            entry["notes"] = json!(null);
+        } else {
+            entry.as_object_mut().unwrap().remove("notes");
+        }
+        graphql("SaveState")
+            .and(variables(json!({"id":id,"notes":"","private":true})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data":{"SaveMediaListEntry":entry}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let result = adapter
+            .write(
+                Key::new("anilist", "anime:20"),
+                vec![Write {
+                    operation: trakkin_provider_sdk::library::Operation::Update as i32,
+                    item: id.to_string(),
+                    fields: vec![FieldValue::clear(field::Kind::Note(()))],
+                    ..Default::default()
+                }],
+            )
+            .await
+            .unwrap();
+        match &result.results[0].outcome {
+            Some(write_result::Outcome::Applied(_)) if id == 30 => {}
+            Some(write_result::Outcome::Uncertain(_)) if id == 31 => {}
+            other => panic!("unexpected clear result for {id}: {other:?}"),
         }
     }
 }

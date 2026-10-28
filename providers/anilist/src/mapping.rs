@@ -7,7 +7,6 @@ pub const KEY_NAMESPACE: &str = "anilist";
 pub const ANILIST: &str = "co.anilist";
 
 pub(crate) const MEDIA_TYPE: &str = "ANIME";
-pub(crate) const CAPABILITY_PROFILE: &str = "episode-progress";
 pub(crate) const PROGRESS_AXIS: &str = "episode";
 
 const STATUSES: [(Status, &str); 6] = [
@@ -33,6 +32,10 @@ impl ListEntry {
             .into_iter()
             .find_map(|(key, name)| (name == native).then_some(key))
     }
+
+    pub(crate) fn can_write_notes(&self) -> bool {
+        self.private == Some(true) && self.notes.is_some()
+    }
 }
 
 pub fn reference(id: u32) -> String {
@@ -50,6 +53,14 @@ pub(crate) fn custom_lists(viewer: &Viewer) -> &[String] {
         .and_then(|options| options.anime_list.as_ref())
         .and_then(|options| options.custom_lists.as_deref())
         .unwrap_or_default()
+}
+
+pub(crate) fn entry_profile(private: bool) -> &'static str {
+    if private {
+        "episode-progress-private"
+    } else {
+        "episode-progress"
+    }
 }
 
 fn finalized_extent(native: &NativeMedia) -> Option<u32> {
@@ -89,7 +100,7 @@ pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::
     ];
     library::Item {
         key: native.id.to_string(),
-        capability_profile: CAPABILITY_PROFILE.into(),
+        capability_profile: entry_profile(entry.is_some_and(ListEntry::can_write_notes)).into(),
         title,
         addresses,
         extents,
@@ -114,6 +125,13 @@ fn state(entry: Option<&ListEntry>) -> library::State {
                 .iter()
                 .map(|(name, member)| Observation::membership(format!("custom:{name}"), *member)),
         );
+    }
+    if let Some(note) = &entry.notes {
+        fields.push(if note.is_empty() {
+            Observation::empty(field::Kind::Note(()))
+        } else {
+            Observation::new(field::Kind::Note(()), value::Kind::Text(note.clone()))
+        });
     }
     if let Some(progress) = entry.progress {
         fields.push(Observation::new(
@@ -183,6 +201,8 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             entry.repeat,
             &entry.started_at,
             &entry.completed_at,
+            entry.private,
+            &entry.notes,
             &entry.custom_lists,
             entry.updated_at,
         ))

@@ -3,9 +3,11 @@ use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{AniListAdapter, Session, errors::native_failure, library_key};
 use crate::{
-    mapping::{self, ANILIST, CAPABILITY_PROFILE, MEDIA_TYPE, PROGRESS_AXIS},
+    mapping::{self, ANILIST, MEDIA_TYPE, PROGRESS_AXIS},
     model::ListEntry,
 };
+
+pub(super) const NOTE_LIMIT: u32 = 6000;
 
 #[derive(Deserialize, Serialize)]
 struct Cursor {
@@ -96,12 +98,26 @@ impl LibraryProvider for AniListAdapter {
                 true,
             )
         }));
+        let capability_profiles = [false, true]
+            .into_iter()
+            .map(|private| {
+                let mut fields = fields.clone();
+                fields.push(FieldProfile {
+                    field: Some(Field::new(Note(()))),
+                    writable: private,
+                    clearable: private,
+                    note_limit: Some(NOTE_LIMIT),
+                    ..Default::default()
+                });
+                CapabilityProfile {
+                    id: mapping::entry_profile(private).into(),
+                    fields,
+                    creatable: !private,
+                }
+            })
+            .collect();
         Ok(Profile {
-            capability_profiles: vec![CapabilityProfile {
-                id: CAPABILITY_PROFILE.into(),
-                fields,
-                creatable: true,
-            }],
+            capability_profiles,
             lookup_namespaces: vec![ANILIST.into()],
             identity_namespaces: vec![ANILIST.into()],
             maximum_writes: 1,
