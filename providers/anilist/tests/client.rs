@@ -66,7 +66,7 @@ async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion
         "hasNextChunk":false,"lists":[{"entries":[entry.clone()]},{"entries":[entry.clone()]}]
     }}}))).mount(&server).await;
     let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
-    let (entries, next) = client.library_page(12, 1, 500).await.unwrap();
+    let (entries, next) = client.library_page(12, "ANIME", 1, 500).await.unwrap();
     assert_eq!(entries.len(), 1);
     assert!(!next);
     assert_eq!(entries[0].progress, None);
@@ -91,7 +91,7 @@ async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion
             .mount(&server)
             .await;
         assert_eq!(
-            client.library_page(12, 1, 500).await.unwrap_err(),
+            client.library_page(12, "ANIME", 1, 500).await.unwrap_err(),
             AniListError::InvalidResponse
         );
     }
@@ -128,14 +128,14 @@ async fn redirects_fail_without_forwarding_authorization() {
 #[tokio::test]
 async fn current_list_reader_rejects_conflicting_custom_group_duplicates_and_foreign_lookup_entries()
  {
-    let entry = json!({"id":11,"userId":12,"mediaId":13,"status":"CURRENT","progress":1,"media":{"id":13,"type":"ANIME"}});
+    let entry = json!({"id":11,"userId":12,"mediaId":13,"status":"CURRENT","progress":1,"media":{"id":13,"type":"MANGA"}});
     let mut conflicting = entry.clone();
     conflicting["progress"] = json!(2);
     let server = MockServer::start().await;
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":{"MediaListCollection":{"hasNextChunk":false,"lists":[{"entries":[entry]},{"entries":[conflicting]}]}}}))).mount(&server).await;
     let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
     assert_eq!(
-        client.library_page(12, 1, 20).await.unwrap_err(),
+        client.library_page(12, "MANGA", 1, 20).await.unwrap_err(),
         AniListError::InvalidResponse
     );
     server.reset().await;

@@ -2,6 +2,7 @@ mutation SaveState(
   $id: Int
   $mediaId: Int
   $progress: Int
+  $progressVolumes: Int
   $scoreRaw: Int
   $status: MediaListStatus
   $repeat: Int
@@ -15,6 +16,7 @@ mutation SaveState(
     id: $id
     mediaId: $mediaId
     progress: $progress
+    progressVolumes: $progressVolumes
     scoreRaw: $scoreRaw
     status: $status
     repeat: $repeat
@@ -29,6 +31,7 @@ mutation SaveState(
     mediaId
     status
     progress
+    progressVolumes
     score(format: POINT_100)
     repeat
     private
@@ -49,6 +52,8 @@ mutation SaveState(
       id
       type
       episodes
+      chapters
+      volumes
       status
       title {
         userPreferred

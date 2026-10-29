@@ -81,8 +81,9 @@ async fn oauth_pin_authentication_links_to_anilist_and_saves_the_access_token() 
     sources
         .validate_accounts(&[opened.accounts[0].key.clone()])
         .unwrap();
-    assert_eq!(sources.sources.len(), 1);
+    assert_eq!(sources.sources.len(), 2);
     assert_eq!(sources.sources[0].key.value, "anime:20");
+    assert_eq!(sources.sources[1].key.value, "manga:20");
 }
 
 #[tokio::test]

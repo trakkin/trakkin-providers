@@ -11,9 +11,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use trakkin_provider_sdk::http::retry_after_seconds;
 
-use crate::{
-    mapping::MEDIA_TYPE,
-    model::{CollectionData, ListEntry, Media, MediaData, SavedEntryData, Viewer, ViewerData},
+use crate::model::{
+    CollectionData, ListEntry, Media, MediaData, SavedEntryData, Viewer, ViewerData,
 };
 
 pub(crate) const ENDPOINT: &str = "https://graphql.anilist.co";
@@ -173,6 +172,7 @@ impl AniListClient {
     pub async fn library_page(
         &self,
         viewer_id: u32,
+        media_type: &str,
         chunk: u32,
         limit: u32,
     ) -> Result<(Vec<ListEntry>, bool), AniListError> {
@@ -182,11 +182,12 @@ impl AniListClient {
             || chunk > i32::MAX as u32
             || limit == 0
             || limit > 500
+            || !matches!(media_type, "ANIME" | "MANGA")
         {
             return Err(AniListError::Configuration);
         }
         let variables = json!({
-            "userId": viewer_id, "chunk": chunk, "perChunk": limit,
+            "userId": viewer_id, "type": media_type, "chunk": chunk, "perChunk": limit,
         });
         let data: CollectionData = self
             .execute(
@@ -213,7 +214,7 @@ impl AniListClient {
                     || entry.user_id != viewer_id
                     || entry.media.as_ref().is_none_or(|media| {
                         media.id != entry.media_id
-                            || media.media_type.as_deref() != Some(MEDIA_TYPE)
+                            || media.media_type.as_deref() != Some(media_type)
                     })
                 {
                     return Err(AniListError::InvalidResponse);

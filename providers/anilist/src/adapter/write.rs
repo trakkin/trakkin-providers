@@ -5,31 +5,31 @@ use trakkin_provider_sdk::library::*;
 
 use super::{Session, errors::native_failure};
 use crate::{
-    mapping::{self, MEDIA_TYPE, PROGRESS_AXIS},
+    mapping::{self, MediaDomain},
     model::ListEntry,
 };
 
-pub(super) async fn write(session: &Session, write: Write) -> WriteResult {
+pub(super) async fn write(session: &Session, domain: MediaDomain, write: Write) -> WriteResult {
     if write.fields.is_empty() {
         return WriteResult::rejected(write.item, Failure::unsupported());
     }
     let key = write.item.clone();
-    match execute(session, write).await {
+    match execute(session, domain, write).await {
         Ok(result) => result,
         Err(error) => WriteResult::rejected(key, error),
     }
 }
 
-async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
+async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result<WriteResult> {
     let id = super::library::item_id(&write.item)?;
     let (native, entry) = session
         .client
         .resolve_media(session.viewer.id, id)
         .await
         .map_err(native_failure)?
-        .filter(|(native, _)| native.media_type.as_deref() == Some(MEDIA_TYPE))
+        .filter(|(native, _)| native.media_type.as_deref() == Some(domain.native_type()))
         .ok_or_else(|| Failure::invalid("unknown AniList item"))?;
-    let before = mapping::item(&native, entry.as_ref());
+    let before = mapping::item(domain, &native, entry.as_ref());
     let state = before.state.as_ref().expect("AniList items carry state");
     if let Some(revision) = &write.expected_revision
         && Some(revision) != state.revision.as_ref()
@@ -42,13 +42,13 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     if entry.is_none() && write.operation() != Operation::Create {
         return Err(Failure::invalid("entry creation was not requested"));
     }
-    let mut variables = variables(session, &before, entry.as_ref(), &write.fields).await?;
+    let mut variables = variables(session, domain, &before, entry.as_ref(), &write.fields).await?;
     if variables.is_empty() && entry.is_some() {
         return Ok(WriteResult::unchanged(before));
     }
     if let Some(entry) = &entry {
         variables.insert("id".into(), json!(entry.id));
-        if variables.contains_key("progress")
+        if (variables.contains_key("progress") || variables.contains_key("progressVolumes"))
             && !variables.contains_key("status")
             && let Some(status) = entry.status.as_ref()
         {
@@ -57,10 +57,12 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
     } else {
         variables.insert("mediaId".into(), json!(id));
         if !variables.contains_key("status") {
-            let active = variables
-                .get("progress")
-                .and_then(Json::as_u64)
-                .is_some_and(|count| count > 0);
+            let active = ["progress", "progressVolumes"].into_iter().any(|key| {
+                variables
+                    .get(key)
+                    .and_then(Json::as_u64)
+                    .is_some_and(|count| count > 0)
+            });
             variables.insert(
                 "status".into(),
                 json!(if active { "CURRENT" } else { "PLANNING" }),
@@ -73,7 +75,7 @@ async fn execute(session: &Session, write: Write) -> Result<WriteResult> {
         .await;
     Ok(match saved {
         Ok(entry) if entry.media_id == id => {
-            let item = mapping::item(&native, Some(&entry));
+            let item = mapping::item(domain, &native, Some(&entry));
             if confirmed(&entry, &item, &write.fields) {
                 WriteResult::applied(item)
             } else {
@@ -114,6 +116,7 @@ fn confirmed(entry: &ListEntry, item: &Item, fields: &[FieldValue]) -> bool {
 
 async fn variables(
     session: &Session,
+    domain: MediaDomain,
     item: &Item,
     entry: Option<&ListEntry>,
     fields: &[FieldValue],
@@ -152,11 +155,11 @@ async fn variables(
             }
             variables.insert("private".into(), json!(true));
         }
-        let (key, value) = variable(item, field)?;
+        let (key, value) = variable(domain, item, field)?;
         variables.insert(key.into(), value);
     }
     if !changes.is_empty() {
-        let lists = updated_lists(session, entry, changes).await?;
+        let lists = updated_lists(session, domain, entry, changes).await?;
         variables.insert("customLists".into(), json!(lists));
     }
     Ok(variables)
@@ -164,6 +167,7 @@ async fn variables(
 
 async fn updated_lists(
     session: &Session,
+    domain: MediaDomain,
     entry: Option<&ListEntry>,
     changes: BTreeMap<&str, bool>,
 ) -> Result<Vec<String>> {
@@ -173,7 +177,7 @@ async fn updated_lists(
             .clone()
             .ok_or_else(Failure::unsupported)?,
         None => session
-            .custom_lists()
+            .custom_lists(domain)
             .await?
             .into_iter()
             .map(|name| (name, false))
@@ -188,25 +192,28 @@ async fn updated_lists(
         .collect())
 }
 
-fn variable(item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
+fn variable(domain: MediaDomain, item: &Item, value: &FieldValue) -> Result<(&'static str, Json)> {
     use field::Kind as Field;
     use value::Kind as Value;
     let field = value.field.as_ref().and_then(|field| field.kind.as_ref());
     let value = value.value.as_ref().and_then(|value| value.kind.as_ref());
     match (field, value) {
-        (Some(Field::Progress(axis)), Some(Value::Count(count)))
-            if axis == PROGRESS_AXIS && *count <= i32::MAX as u32 =>
-        {
+        (Some(Field::Progress(axis)), Some(Value::Count(count))) if *count <= i32::MAX as u32 => {
             if item
                 .extents
                 .iter()
-                .any(|extent| extent.complete && *count > extent.count)
+                .any(|extent| extent.axis == *axis && extent.complete && *count > extent.count)
             {
                 return Err(Failure::invalid(
                     "progress exceeds AniList's finalized extent",
                 ));
             }
-            Ok(("progress", json!(count)))
+            let axis = domain
+                .axes()
+                .iter()
+                .find(|candidate| candidate.name() == axis)
+                .ok_or_else(Failure::unsupported)?;
+            Ok((axis.mutation_variable(), json!(count)))
         }
         (Some(Field::Rating(())), Some(Value::Rating(rating))) => {
             let rating = rating
@@ -276,12 +283,13 @@ mod tests {
             json!({"id":30,"type":"ANIME","status":"FINISHED","episodes":12}),
         )
         .unwrap();
+        let domain = MediaDomain::Anime;
         let state = |status, repeat| {
             let entry: ListEntry = serde_json::from_value(json!({
                 "id":10,"userId":20,"mediaId":30,"status":status,"repeat":repeat,"progress":2
             }))
             .unwrap();
-            mapping::item(&media, Some(&entry))
+            mapping::item(domain, &media, Some(&entry))
         };
         let completion =
             |count| FieldValue::new(field::Kind::Completions(()), value::Kind::Count(count));
@@ -296,17 +304,17 @@ mod tests {
         let first = state("COMPLETED", 0);
         assert!(observed(&first, 1));
         assert_eq!(
-            variable(&first, &completion(1)).unwrap(),
+            variable(domain, &first, &completion(1)).unwrap(),
             ("repeat", json!(0))
         );
         assert_eq!(
-            variable(&first, &completion(3)).unwrap(),
+            variable(domain, &first, &completion(3)).unwrap(),
             ("repeat", json!(2))
         );
-        assert!(variable(&first, &completion(0)).is_err());
+        assert!(variable(domain, &first, &completion(0)).is_err());
         let unknown = state("CURRENT", 0);
         assert!(!observed(&unknown, 0) && !observed(&unknown, 1));
-        assert!(variable(&unknown, &completion(1)).is_err());
+        assert!(variable(domain, &unknown, &completion(1)).is_err());
         assert!(observed(&state("REPEATING", 2), 3));
     }
 }

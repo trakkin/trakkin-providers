@@ -3,6 +3,8 @@ query ResolveMedia($id: Int!) {
     id
     type
     episodes
+    chapters
+    volumes
     status
     title {
       userPreferred
@@ -15,6 +17,7 @@ query ResolveMedia($id: Int!) {
       mediaId
       status
       progress
+      progressVolumes
       score(format: POINT_100)
       repeat
       private

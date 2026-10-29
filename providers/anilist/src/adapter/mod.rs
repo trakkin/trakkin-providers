@@ -13,7 +13,7 @@ use trakkin_provider_sdk::control::{ControlResult, ProviderControl, async_trait,
 
 use crate::{
     client::{AniListClient, ENDPOINT},
-    mapping,
+    mapping::{self, MediaDomain},
     model::Viewer,
 };
 use errors::{native_failure, operation_failure};
@@ -243,16 +243,19 @@ impl ProviderControl for AniListAdapter {
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
         let session = self.session().await?;
         Ok(DiscoverSourcesResult {
-            sources: vec![SourceSnapshot {
-                key: library_key(session.viewer.id),
-                account_key: account(&session.viewer).key,
-                display_name: "Anime".into(),
-                kind: Term {
-                    namespace: "dev.trakkin.source".into(),
-                    name: "anime".into(),
-                },
-                availability: SourceAvailability::Available,
-            }],
+            sources: MediaDomain::ALL
+                .into_iter()
+                .map(|domain| SourceSnapshot {
+                    key: library_key(domain, session.viewer.id),
+                    account_key: account(&session.viewer).key,
+                    display_name: domain.display_name().into(),
+                    kind: Term {
+                        namespace: "dev.trakkin.source".into(),
+                        name: domain.slug().into(),
+                    },
+                    availability: SourceAvailability::Available,
+                })
+                .collect(),
         })
     }
 
@@ -262,8 +265,14 @@ impl ProviderControl for AniListAdapter {
     }
 }
 
-fn library_key(viewer: u32) -> Key {
-    mapping::key(format!("anime:{viewer}"))
+fn library_key(domain: MediaDomain, viewer: u32) -> Key {
+    mapping::key(format!("{}:{viewer}", domain.slug()))
+}
+
+fn library_domain(source: &Key, viewer: u32) -> Option<MediaDomain> {
+    MediaDomain::ALL
+        .into_iter()
+        .find(|&domain| library_key(domain, viewer) == *source)
 }
 
 fn account(viewer: &Viewer) -> AccountSnapshot {

@@ -115,6 +115,89 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
 }
 
 #[tokio::test]
+async fn manga_advertises_chapters_and_volumes_and_writes_only_the_requested_counter() {
+    let server = MockServer::start().await;
+    for (operation, params, data, count) in [
+        (
+            "ResolveMedia",
+            json!({"id":30}),
+            json!({"Media":{
+                "id":30,"type":"MANGA","status":"FINISHED","chapters":25,"volumes":5,
+                "mediaListEntry":{"id":10,"userId":20,"mediaId":30,"status":"CURRENT","progress":10,"progressVolumes":1}
+            }}),
+            2,
+        ),
+        (
+            "SaveState",
+            json!({"id":10,"progressVolumes":2,"status":"CURRENT"}),
+            json!({"SaveMediaListEntry":{
+                "id":10,"userId":20,"mediaId":30,"status":"CURRENT","progress":10,"progressVolumes":2
+            }}),
+            1,
+        ),
+    ] {
+        graphql(operation)
+            .and(variables(params))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .expect(count)
+            .mount(&server)
+            .await;
+    }
+    let adapter = open(&server).await;
+    let sources = adapter.discover_sources().await.unwrap();
+    let manga = sources
+        .sources
+        .iter()
+        .find(|source| source.kind.name == "manga")
+        .unwrap()
+        .key
+        .clone();
+    let profile = adapter.describe(manga.clone()).await.unwrap();
+    let axes: Vec<_> = profile.capability_profiles[0]
+        .fields
+        .iter()
+        .filter_map(|profile| match &profile.field.as_ref()?.kind {
+            Some(field::Kind::Progress(axis)) if profile.writable => Some(axis.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(axes, ["chapter", "volume"]);
+
+    let write = |axis: &str| Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
+        item: "30".into(),
+        fields: vec![FieldValue::new(
+            field::Kind::Progress(axis.into()),
+            value::Kind::Count(2),
+        )],
+        ..Default::default()
+    };
+    let rejected = adapter
+        .write(manga.clone(), vec![write("episode")])
+        .await
+        .unwrap();
+    assert!(matches!(
+        rejected.results[0].outcome,
+        Some(write_result::Outcome::Rejected(_))
+    ));
+    let applied = adapter.write(manga, vec![write("volume")]).await.unwrap();
+    let Some(write_result::Outcome::Applied(item)) = &applied.results[0].outcome else {
+        panic!("volume write was not applied: {applied:?}");
+    };
+    assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
+    let fields = &item.state.as_ref().unwrap().fields;
+    assert!(fields.contains(&Observation::new(
+        field::Kind::Progress("chapter".into()),
+        value::Kind::Count(10)
+    )));
+    assert!(
+        fields
+            .iter()
+            .any(|v| v.confirms(&write("volume").fields[0]))
+    );
+}
+
+#[tokio::test]
 async fn planning_reflects_status_and_read_only_list_changes_never_create_or_update_entries() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

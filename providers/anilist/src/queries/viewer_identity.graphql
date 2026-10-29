@@ -6,6 +6,9 @@ query ViewerIdentity {
       animeList {
         customLists
       }
+      mangaList {
+        customLists
+      }
     }
   }
 }

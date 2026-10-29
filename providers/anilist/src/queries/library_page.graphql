@@ -1,5 +1,5 @@
-query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
-  MediaListCollection(userId: $userId, type: ANIME, chunk: $chunk, perChunk: $perChunk, sort: [MEDIA_ID]) {
+query LibraryPage($userId: Int!, $type: MediaType!, $chunk: Int!, $perChunk: Int!) {
+  MediaListCollection(userId: $userId, type: $type, chunk: $chunk, perChunk: $perChunk, sort: [MEDIA_ID]) {
     hasNextChunk
     lists {
       entries {
@@ -8,6 +8,7 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
         mediaId
         status
         progress
+        progressVolumes
         score(format: POINT_100)
         repeat
         private
@@ -28,6 +29,8 @@ query LibraryPage($userId: Int!, $chunk: Int!, $perChunk: Int!) {
           id
           type
           episodes
+          chapters
+          volumes
           status
           title {
             userPreferred

@@ -14,6 +14,7 @@ pub struct Viewer {
 #[serde(rename_all = "camelCase")]
 pub struct ListOptions {
     pub anime_list: Option<TypeOptions>,
+    pub manga_list: Option<TypeOptions>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -30,6 +31,7 @@ pub struct ListEntry {
     pub media_id: u32,
     pub status: Option<String>,
     pub progress: Option<u32>,
+    pub progress_volumes: Option<u32>,
     pub score: Option<serde_json::Number>,
     pub repeat: Option<u32>,
     pub private: Option<bool>,
@@ -56,6 +58,8 @@ pub struct Media {
     #[serde(rename = "type")]
     pub media_type: Option<String>,
     pub episodes: Option<u32>,
+    pub chapters: Option<u32>,
+    pub volumes: Option<u32>,
     pub status: Option<String>,
     pub title: Option<Title>,
 }

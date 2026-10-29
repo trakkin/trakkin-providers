@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
-use super::{AniListAdapter, Session, errors::native_failure, library_key};
+use super::{AniListAdapter, Session, errors::native_failure, library_domain};
 use crate::{
-    mapping::{self, ANILIST, MEDIA_TYPE, PROGRESS_AXIS},
+    mapping::{self, ANILIST, MediaDomain},
     model::ListEntry,
 };
 
@@ -17,7 +17,7 @@ struct Cursor {
 }
 
 impl Session {
-    pub(super) async fn custom_lists(&self) -> Result<Vec<String>> {
+    pub(super) async fn custom_lists(&self, domain: MediaDomain) -> Result<Vec<String>> {
         let viewer = self.client.viewer().await.map_err(native_failure)?;
         if viewer.id != self.viewer.id {
             return Err(Failure::new(
@@ -25,20 +25,16 @@ impl Session {
                 "AniList viewer changed",
             ));
         }
-        Ok(mapping::custom_lists(&viewer).to_vec())
+        Ok(domain.custom_lists(&viewer).to_vec())
     }
 }
 
 impl AniListAdapter {
-    pub(super) async fn source(&self, key: &Key) -> Result<Session> {
+    pub(super) async fn source(&self, key: &Key) -> Result<(Session, MediaDomain)> {
         let session = self.session().await?;
-        if *key != library_key(session.viewer.id) {
-            return Err(Failure::new(
-                FailureKind::Permission,
-                "unknown AniList list",
-            ));
-        }
-        Ok(session)
+        let domain = library_domain(key, session.viewer.id)
+            .ok_or_else(|| Failure::new(FailureKind::Permission, "unknown AniList list"))?;
+        Ok((session, domain))
     }
 }
 
@@ -46,29 +42,31 @@ impl AniListAdapter {
 impl LibraryProvider for AniListAdapter {
     async fn describe(&self, source: Key) -> Result<Profile> {
         use field::Kind::*;
-        let session = self.source(&source).await?;
-        let mut fields = [
-            Progress(PROGRESS_AXIS.into()),
-            Status(()),
-            Rating(()),
-            Completions(()),
-            Started(()),
-            Finished(()),
-        ]
-        .into_iter()
-        .map(|kind| FieldProfile {
-            scale: matches!(kind, Rating(())).then(|| RatingScale {
-                minimum: "0".into(),
-                minimum_exclusive: true,
-                maximum: "100".into(),
-                step: "1".into(),
-            }),
-            field: Some(Field::new(kind.clone())),
-            writable: true,
-            clearable: matches!(kind, Rating(()) | Started(()) | Finished(())),
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
+        let (session, domain) = self.source(&source).await?;
+        let mut fields = domain
+            .axes()
+            .iter()
+            .map(|axis| Progress(axis.name().into()))
+            .chain([
+                Status(()),
+                Rating(()),
+                Completions(()),
+                Started(()),
+                Finished(()),
+            ])
+            .map(|kind| FieldProfile {
+                scale: matches!(kind, Rating(())).then(|| RatingScale {
+                    minimum: "0".into(),
+                    minimum_exclusive: true,
+                    maximum: "100".into(),
+                    step: "1".into(),
+                }),
+                field: Some(Field::new(kind.clone())),
+                writable: true,
+                clearable: matches!(kind, Rating(()) | Started(()) | Finished(())),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
         fields.push(FieldProfile::membership(
             "tracked",
             ListProfile {
@@ -81,13 +79,17 @@ impl LibraryProvider for AniListAdapter {
         fields.push(FieldProfile::membership(
             "planned",
             ListProfile {
-                label: "Plan to watch".into(),
+                label: match domain {
+                    MediaDomain::Anime => "Plan to watch",
+                    MediaDomain::Manga => "Plan to read",
+                }
+                .into(),
                 semantic: Some("planned".into()),
                 ..Default::default()
             },
             false,
         ));
-        fields.extend(session.custom_lists().await?.into_iter().map(|name| {
+        fields.extend(session.custom_lists(domain).await?.into_iter().map(|name| {
             FieldProfile::membership(
                 format!("custom:{name}"),
                 ListProfile {
@@ -110,7 +112,7 @@ impl LibraryProvider for AniListAdapter {
                     ..Default::default()
                 });
                 CapabilityProfile {
-                    id: mapping::entry_profile(private).into(),
+                    id: domain.entry_profile(private),
                     fields,
                     creatable: !private,
                 }
@@ -136,7 +138,7 @@ impl LibraryProvider for AniListAdapter {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage> {
-        let session = self.source(&source).await?;
+        let (session, domain) = self.source(&source).await?;
         let mut cursor = cursor
             .map(|cursor| serde_json::from_str::<Cursor>(&cursor))
             .transpose()
@@ -151,14 +153,17 @@ impl LibraryProvider for AniListAdapter {
         }
         let (entries, more) = session
             .client
-            .library_page(session.viewer.id, cursor.page, limit)
+            .library_page(session.viewer.id, domain.native_type(), cursor.page, limit)
             .await
             .map_err(native_failure)?;
         cursor.page = cursor
             .page
             .checked_add(1)
             .ok_or_else(|| Failure::invalid("too many AniList pages"))?;
-        let items = entries.iter().map(item).collect::<Result<_>>()?;
+        let items = entries
+            .iter()
+            .map(|entry| item(domain, entry))
+            .collect::<Result<_>>()?;
         Ok(ItemPage {
             items,
             complete: !more,
@@ -167,10 +172,10 @@ impl LibraryProvider for AniListAdapter {
     }
 
     async fn get_items(&self, source: Key, keys: Vec<String>) -> Result<Items> {
-        let session = self.source(&source).await?;
+        let (session, domain) = self.source(&source).await?;
         let mut items = Vec::with_capacity(keys.len());
         for key in keys {
-            let result = match get(&session, &key).await {
+            let result = match get(&session, domain, &key).await {
                 Ok(Some(item)) => ItemResult::found(item),
                 Ok(None) => ItemResult::absent(key),
                 Err(failure) => ItemResult::unavailable(key, failure),
@@ -181,12 +186,12 @@ impl LibraryProvider for AniListAdapter {
     }
 
     async fn lookup(&self, source: Key, references: Vec<String>) -> Result<Matches> {
-        let session = self.source(&source).await?;
+        let (session, domain) = self.source(&source).await?;
         let prefix = format!("{ANILIST}://media/");
         let mut matches = Vec::new();
         for reference in references {
             let result = match reference.strip_prefix(&prefix) {
-                Some(key) => get(&session, key)
+                Some(key) => get(&session, domain, key)
                     .await
                     .map(|item| item.into_iter().collect()),
                 None => Err(Failure::unsupported()),
@@ -200,32 +205,32 @@ impl LibraryProvider for AniListAdapter {
         if writes.len() != 1 {
             return Err(Failure::invalid("expected one native write"));
         }
-        let session = self.source(&source).await?;
+        let (session, domain) = self.source(&source).await?;
         let mut results = Vec::with_capacity(writes.len());
         for write in writes {
-            results.push(super::write::write(&session, write).await);
+            results.push(super::write::write(&session, domain, write).await);
         }
         Ok(Writes { results })
     }
 }
 
-async fn get(session: &Session, key: &str) -> Result<Option<Item>> {
+async fn get(session: &Session, domain: MediaDomain, key: &str) -> Result<Option<Item>> {
     let id = item_id(key)?;
     Ok(session
         .client
         .resolve_media(session.viewer.id, id)
         .await
         .map_err(native_failure)?
-        .filter(|(native, _)| native.media_type.as_deref() == Some(MEDIA_TYPE))
-        .map(|(native, entry)| mapping::item(&native, entry.as_ref())))
+        .filter(|(native, _)| native.media_type.as_deref() == Some(domain.native_type()))
+        .map(|(native, entry)| mapping::item(domain, &native, entry.as_ref())))
 }
 
-fn item(entry: &ListEntry) -> Result<Item> {
+fn item(domain: MediaDomain, entry: &ListEntry) -> Result<Item> {
     let native = entry
         .media
         .as_ref()
         .ok_or_else(|| Failure::new(FailureKind::InvalidData, "missing AniList item"))?;
-    Ok(mapping::item(native, Some(entry)))
+    Ok(mapping::item(domain, native, Some(entry)))
 }
 
 pub(super) fn item_id(key: &str) -> Result<u32> {

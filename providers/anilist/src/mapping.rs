@@ -1,13 +1,10 @@
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::library::{self, Extent, Key, Status, field, value};
 
-use crate::model::{ListEntry, Media as NativeMedia, Viewer};
+use crate::model::{ListEntry, Media as NativeMedia};
 
 pub const KEY_NAMESPACE: &str = "anilist";
 pub const ANILIST: &str = "co.anilist";
-
-pub(crate) const MEDIA_TYPE: &str = "ANIME";
-pub(crate) const PROGRESS_AXIS: &str = "episode";
 
 const STATUSES: [(Status, &str); 6] = [
     (Status::Active, "CURRENT"),
@@ -17,6 +14,19 @@ const STATUSES: [(Status, &str); 6] = [
     (Status::Completed, "COMPLETED"),
     (Status::Repeating, "REPEATING"),
 ];
+
+#[derive(Clone, Copy)]
+pub(crate) enum ProgressAxis {
+    Episode,
+    Chapter,
+    Volume,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum MediaDomain {
+    Anime,
+    Manga,
+}
 
 pub(crate) fn native_status(status: i32) -> library::Result<&'static str> {
     STATUSES
@@ -46,30 +56,106 @@ pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
 }
 
-pub(crate) fn custom_lists(viewer: &Viewer) -> &[String] {
-    viewer
-        .media_list_options
-        .as_ref()
-        .and_then(|options| options.anime_list.as_ref())
-        .and_then(|options| options.custom_lists.as_deref())
-        .unwrap_or_default()
-}
+impl ProgressAxis {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Episode => "episode",
+            Self::Chapter => "chapter",
+            Self::Volume => "volume",
+        }
+    }
 
-pub(crate) fn entry_profile(private: bool) -> &'static str {
-    if private {
-        "episode-progress-private"
-    } else {
-        "episode-progress"
+    pub(crate) fn mutation_variable(self) -> &'static str {
+        match self {
+            Self::Episode | Self::Chapter => "progress",
+            Self::Volume => "progressVolumes",
+        }
+    }
+
+    fn observed(self, entry: &ListEntry) -> Option<u32> {
+        match self {
+            Self::Episode | Self::Chapter => entry.progress,
+            Self::Volume => entry.progress_volumes,
+        }
+    }
+
+    fn finalized_extent(self, native: &NativeMedia) -> Option<u32> {
+        if native.status.as_deref() != Some("FINISHED") {
+            return None;
+        }
+        match self {
+            Self::Episode => native.episodes,
+            Self::Chapter => native.chapters,
+            Self::Volume => native.volumes,
+        }
+        .filter(|&count| count > 0)
     }
 }
 
-fn finalized_extent(native: &NativeMedia) -> Option<u32> {
-    native
-        .episodes
-        .filter(|&count| count > 0 && native.status.as_deref() == Some("FINISHED"))
+impl MediaDomain {
+    pub(crate) const ALL: [Self; 2] = [Self::Anime, Self::Manga];
+
+    pub(crate) fn native_type(self) -> &'static str {
+        match self {
+            Self::Anime => "ANIME",
+            Self::Manga => "MANGA",
+        }
+    }
+
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Self::Anime => "anime",
+            Self::Manga => "manga",
+        }
+    }
+
+    pub(crate) fn custom_lists(self, viewer: &crate::model::Viewer) -> &[String] {
+        viewer
+            .media_list_options
+            .as_ref()
+            .and_then(|options| match self {
+                Self::Anime => options.anime_list.as_ref(),
+                Self::Manga => options.manga_list.as_ref(),
+            })
+            .and_then(|options| options.custom_lists.as_deref())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn entry_profile(self, private: bool) -> String {
+        if private {
+            format!("{}-private", self.profile_id())
+        } else {
+            self.profile_id().into()
+        }
+    }
+
+    pub(crate) fn profile_id(self) -> &'static str {
+        match self {
+            Self::Anime => "episode-progress",
+            Self::Manga => "chapter-volume-progress",
+        }
+    }
+
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            Self::Anime => "Anime",
+            Self::Manga => "Manga",
+        }
+    }
+
+    pub(crate) fn axes(self) -> &'static [ProgressAxis] {
+        match self {
+            Self::Anime => &[ProgressAxis::Episode],
+            Self::Manga => &[ProgressAxis::Chapter, ProgressAxis::Volume],
+        }
+    }
 }
 
-pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::Item {
+pub(crate) fn item(
+    domain: MediaDomain,
+    native: &NativeMedia,
+    entry: Option<&ListEntry>,
+) -> library::Item {
     let reference = reference(native.id);
     let title = native
         .title
@@ -84,32 +170,44 @@ pub(crate) fn item(native: &NativeMedia, entry: Option<&ListEntry>) -> library::
         .filter(|title| !title.trim().is_empty())
         .cloned()
         .unwrap_or_else(|| format!("AniList {}", native.id));
-    let finalized = finalized_extent(native);
-    let extents = finalized
-        .or(entry.and_then(|entry| entry.progress))
-        .map(|count| Extent {
-            axis: PROGRESS_AXIS.into(),
-            count,
-            complete: finalized.is_some(),
+    let extents = domain
+        .axes()
+        .iter()
+        .filter_map(|&axis| {
+            let finalized = axis.finalized_extent(native);
+            let observed = entry.and_then(|entry| axis.observed(entry));
+            let count = finalized.or(observed)?;
+            Some(Extent {
+                axis: axis.name().into(),
+                count,
+                complete: finalized.is_some(),
+            })
         })
-        .into_iter()
         .collect();
-    let addresses = vec![
-        library::ContentAddress::reference(&reference),
-        library::ContentAddress::counter(&reference, PROGRESS_AXIS, PROGRESS_AXIS),
-    ];
+    let addresses = identity(&reference, domain);
     library::Item {
         key: native.id.to_string(),
-        capability_profile: entry_profile(entry.is_some_and(ListEntry::can_write_notes)).into(),
+        capability_profile: domain.entry_profile(entry.is_some_and(ListEntry::can_write_notes)),
         title,
         addresses,
         extents,
-        state: Some(state(entry)),
+        state: Some(state(domain, entry)),
         ..Default::default()
     }
 }
 
-fn state(entry: Option<&ListEntry>) -> library::State {
+fn identity(reference: &str, domain: MediaDomain) -> Vec<library::ContentAddress> {
+    std::iter::once(library::ContentAddress::reference(reference))
+        .chain(
+            domain
+                .axes()
+                .iter()
+                .map(|axis| library::ContentAddress::counter(reference, axis.name(), axis.name())),
+        )
+        .collect()
+}
+
+fn state(domain: MediaDomain, entry: Option<&ListEntry>) -> library::State {
     use library::Observation;
     let Some(entry) = entry else {
         return library::State {
@@ -133,11 +231,13 @@ fn state(entry: Option<&ListEntry>) -> library::State {
             Observation::new(field::Kind::Note(()), value::Kind::Text(note.clone()))
         });
     }
-    if let Some(progress) = entry.progress {
-        fields.push(Observation::new(
-            field::Kind::Progress(PROGRESS_AXIS.into()),
-            value::Kind::Count(progress),
-        ));
+    for axis in domain.axes() {
+        if let Some(progress) = axis.observed(entry) {
+            fields.push(Observation::new(
+                field::Kind::Progress(axis.name().into()),
+                value::Kind::Count(progress),
+            ));
+        }
     }
     let status = entry.status();
     if let Some(status) = status {
@@ -196,6 +296,7 @@ fn state(entry: Option<&ListEntry>) -> library::State {
         serde_json::to_vec(&(
             entry.id,
             entry.progress,
+            entry.progress_volumes,
             &entry.score,
             &entry.status,
             entry.repeat,
