@@ -1,0 +1,34 @@
+[package]
+name = "trakkin-provider-myanimelist"
+version = "0.0.0"
+authors = ["Elias Benbourenane"]
+edition = "2024"
+rust-version = "1.97.1"
+description = "Official Trakkin provider for MyAnimeList"
+repository = "https://github.com/trakkin/trakkin-providers"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+hex = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+tokio = { version = "1.53.2", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+trakkin-provider-sdk = { workspace = true, features = ["http", "process"] }
+
+[dev-dependencies]
+trakkin-provider-sdk = { workspace = true, features = ["testing"] }
+wiremock = "0.6.5"
+
+[workspace]
+
+[workspace.dependencies]
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "da002c825103a24962b287993383fe0eb15b7f91" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"

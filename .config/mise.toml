@@ -5,6 +5,7 @@ config_roots = ["providers/*", "release"]
 
 [monorepo.path_aliases]
 anilist = "providers/anilist"
+myanimelist = "providers/myanimelist"
 plex = "providers/plex"
 
 [settings]
