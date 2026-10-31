@@ -4,13 +4,17 @@ pub use http::Client;
 
 use std::{sync::Arc, time::Duration};
 
-use reqwest::RequestBuilder;
-use serde::de::DeserializeOwned;
-use trakkin_provider_sdk::control::model::ConnectionConfiguration;
+use reqwest::{RequestBuilder, StatusCode};
+use serde::{Deserialize, de::DeserializeOwned};
+use trakkin_provider_sdk::control::model::{
+    ConnectionConfiguration, Credentials, CredentialsError, Revision, SecretPatch, Secrets,
+};
 
 use crate::model::{Domain, Media, Page, Viewer};
 
 pub const ACCESS_TOKEN: &str = "access_token";
+pub const CLIENT_ID: &str = "c34a0d2a062fb81bbeec35594edbb23b";
+const REFRESH_TOKEN: &str = "refresh_token";
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -19,6 +23,10 @@ pub enum Error {
     InvalidEndpoint,
     InvalidCredentials,
     Unauthorized,
+    OAuthClientRejected,
+    AuthorizationCodeRejected,
+    RefreshTokenRejected,
+    TokenRequestRejected,
     Forbidden,
     NotFound,
     InvalidRequest,
@@ -26,6 +34,17 @@ pub enum Error {
     Transport,
     Unavailable,
     InvalidResponse,
+}
+
+#[derive(Deserialize)]
+pub struct TokenPair {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OAuthRejection {
+    error: String,
 }
 
 pub struct Session {
@@ -40,13 +59,99 @@ impl From<reqwest::Error> for Error {
     }
 }
 
+impl From<CredentialsError> for Error {
+    fn from(_: CredentialsError) -> Self {
+        Self::Unavailable
+    }
+}
+
+impl TokenPair {
+    pub fn configured(config: &ConnectionConfiguration) -> Result<(Revision, Self)> {
+        if !config.settings.is_empty() {
+            return Err(Error::InvalidCredentials);
+        }
+        Self::parse(config.credentials.current())
+    }
+
+    fn parse(secrets: Secrets) -> Result<(Revision, Self)> {
+        let (mut access, mut refresh) = (None, None);
+        for secret in secrets.values {
+            let value = String::from_utf8(secret.value).map_err(|_| Error::InvalidCredentials)?;
+            if !valid_token(&value) {
+                return Err(Error::InvalidCredentials);
+            }
+            match secret.key.as_str() {
+                ACCESS_TOKEN if access.is_none() => access = Some(value),
+                REFRESH_TOKEN if refresh.is_none() => refresh = Some(value),
+                _ => return Err(Error::InvalidCredentials),
+            }
+        }
+        let tokens = Self {
+            access_token: access.ok_or(Error::InvalidCredentials)?,
+            refresh_token: refresh,
+        };
+        Ok((secrets.revision, tokens))
+    }
+
+    pub fn patches(self) -> Vec<SecretPatch> {
+        let set = |key: &str, value: String| SecretPatch::Set {
+            key: key.into(),
+            value: value.into_bytes(),
+        };
+        let refresh = match self.refresh_token {
+            Some(token) => set(REFRESH_TOKEN, token),
+            None => SecretPatch::Remove {
+                key: REFRESH_TOKEN.into(),
+            },
+        };
+        vec![set(ACCESS_TOKEN, self.access_token), refresh]
+    }
+}
+
 impl Client {
-    pub async fn viewer(&self, token: &str) -> Result<Viewer> {
+    pub async fn exchange(&self, code: &str, verifier: &str, redirect: &str) -> Result<TokenPair> {
+        self.tokens(
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", CLIENT_ID),
+                ("code_verifier", verifier),
+                ("redirect_uri", redirect),
+                ("code", code),
+            ],
+            Error::AuthorizationCodeRejected,
+        )
+        .await
+    }
+
+    async fn tokens(&self, form: &[(&str, &str)], invalid_grant: Error) -> Result<TokenPair> {
+        let response = self.send(self.http.post(&self.oauth).form(form)).await?;
+        if matches!(
+            response.status(),
+            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
+        ) {
+            let bytes = response.bytes().await?;
+            let reason = serde_json::from_slice::<OAuthRejection>(&bytes).ok();
+            return Err(match reason.as_ref().map(|r| r.error.as_str()) {
+                Some("invalid_client" | "unauthorized_client") => Error::OAuthClientRejected,
+                Some("invalid_grant") => invalid_grant,
+                _ => Error::TokenRequestRejected,
+            });
+        }
+        let tokens: TokenPair = http::decode(response).await?;
+        if !valid_token(&tokens.access_token)
+            || !tokens.refresh_token.as_deref().is_some_and(valid_token)
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(tokens)
+    }
+
+    pub async fn viewer(&self, credentials: &TokenPair) -> Result<Viewer> {
         let request = self
             .http
             .get(format!("{}/v2/users/@me", self.api))
             .query(&[("fields", "id,name")])
-            .bearer_auth(token);
+            .bearer_auth(&credentials.access_token);
         let viewer: Viewer = match self.json(request).await {
             Err(Error::NotFound) => return Err(Error::InvalidResponse),
             result => result?,
@@ -56,16 +161,61 @@ impl Client {
         }
         Ok(viewer)
     }
+
+    async fn renew(
+        &self,
+        credentials: &Credentials,
+        rejected: Revision,
+    ) -> Result<(TokenPair, Viewer)> {
+        let mut verified = None;
+        let current = credentials
+            .refresh_with(rejected, |current| async {
+                let (_, tokens) = TokenPair::parse(current)?;
+                let (next, viewer) = self.refresh(&tokens).await?;
+                verified = Some((next.access_token.clone(), viewer));
+                Ok::<_, Error>(next.patches())
+            })
+            .await?;
+        let (_, tokens) = TokenPair::parse(current)?;
+        let viewer = match verified {
+            Some((token, viewer)) if token == tokens.access_token => viewer,
+            _ => self.viewer(&tokens).await?,
+        };
+        Ok((tokens, viewer))
+    }
+
+    async fn refresh(&self, credentials: &TokenPair) -> Result<(TokenPair, Viewer)> {
+        let refresh_token = credentials
+            .refresh_token
+            .as_deref()
+            .ok_or(Error::Unauthorized)?;
+        let renewed = self
+            .tokens(
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", CLIENT_ID),
+                    ("refresh_token", refresh_token),
+                ],
+                Error::RefreshTokenRejected,
+            )
+            .await?;
+        let viewer = self.viewer(&renewed).await?;
+        Ok((renewed, viewer))
+    }
 }
 
 impl Session {
     pub async fn connect(client: Arc<Client>, config: ConnectionConfiguration) -> Result<Self> {
-        let access_token = configured_token(&config)?;
-        let viewer = client.viewer(&access_token).await?;
+        let (revision, tokens) = TokenPair::configured(&config)?;
+        let (tokens, viewer) = match client.viewer(&tokens).await {
+            Ok(viewer) => (tokens, viewer),
+            Err(Error::Unauthorized) => client.renew(&config.credentials, revision).await?,
+            Err(error) => return Err(error),
+        };
         Ok(Self {
             client,
             viewer,
-            access_token,
+            access_token: tokens.access_token,
         })
     }
 
@@ -107,19 +257,6 @@ impl Session {
     }
 }
 
-pub fn configured_token(config: &ConnectionConfiguration) -> Result<String> {
-    match (
-        config.settings.as_slice(),
-        config.credentials.current().values.as_slice(),
-    ) {
-        ([], [secret]) if secret.key == ACCESS_TOKEN => String::from_utf8(secret.value.clone())
-            .ok()
-            .filter(|token| valid_token(token))
-            .ok_or(Error::InvalidCredentials),
-        _ => Err(Error::InvalidCredentials),
-    }
-}
-
-fn valid_token(token: &str) -> bool {
+pub fn valid_token(token: &str) -> bool {
     (1..=4096).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic())
 }

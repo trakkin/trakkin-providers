@@ -1,16 +1,17 @@
+mod authentication;
 mod errors;
 mod library;
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use trakkin_provider_sdk::{
     common::Failure,
     control::{ControlResult, ProviderControl, async_trait, model::*},
 };
 
 use crate::{
-    client::{ACCESS_TOKEN, Client, Session, configured_token},
+    client::{Client, Session, TokenPair},
     mapping::key,
     model::{Domain, Viewer},
 };
@@ -19,6 +20,7 @@ use crate::{
 pub struct MyAnimeListAdapter {
     client: Arc<Client>,
     session: Arc<RwLock<Option<Arc<Session>>>>,
+    pending: Arc<Mutex<HashMap<String, authentication::Pending>>>,
 }
 
 impl MyAnimeListAdapter {
@@ -34,6 +36,7 @@ impl MyAnimeListAdapter {
         Self {
             client: Arc::new(client),
             session: Default::default(),
+            pending: Default::default(),
         }
     }
 
@@ -73,31 +76,47 @@ impl ProviderControl for MyAnimeListAdapter {
     const PROVIDER_ID: &'static str = "dev.trakkin.myanimelist";
     const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    async fn describe_connection(&self) -> ControlResult<Vec<ConfigurationField>> {
-        Ok(vec![ConfigurationField {
-            required: true,
-            secret: true,
-            ..ConfigurationField::new(
-                ACCESS_TOKEN,
-                "MyAnimeList access token",
-                ConfigurationValueKind::Text,
-            )
-        }])
-    }
-
     async fn validate_connection(
         &self,
         config: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>> {
-        Ok(if configured_token(&config).is_ok() {
+        Ok(if TokenPair::configured(&config).is_ok() {
             Vec::new()
         } else {
             vec![FieldProblem {
-                path: ACCESS_TOKEN.into(),
+                path: "access_token".into(),
                 code: "required".into(),
-                message: "A valid MyAnimeList access token is required".into(),
+                message: "Sign in with MyAnimeList to connect".into(),
             }]
         })
+    }
+
+    async fn list_authentication_methods(&self) -> ControlResult<Vec<AuthenticationMethod>> {
+        Ok(authentication::methods())
+    }
+
+    async fn start_authentication(
+        &self,
+        request: StartAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        self.start(request).await
+    }
+
+    async fn continue_authentication(
+        &self,
+        request: ContinueAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        self.finish(request).await
+    }
+
+    async fn cancel_authentication(
+        &self,
+        CancelAuthenticationRequest {
+            authentication_id, ..
+        }: CancelAuthenticationRequest,
+    ) -> ControlResult<()> {
+        self.pending.lock().await.remove(&authentication_id);
+        Ok(())
     }
 
     async fn open_connection(
@@ -132,6 +151,7 @@ impl ProviderControl for MyAnimeListAdapter {
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {
+        self.pending.lock().await.clear();
         *self.session.write().await = None;
     }
 }

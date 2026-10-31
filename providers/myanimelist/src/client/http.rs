@@ -11,15 +11,17 @@ use super::{Error, Result};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const API: &str = "https://api.myanimelist.net";
+const OAUTH: &str = "https://myanimelist.net/v1/oauth2/token";
 
 pub struct Client {
     pub(super) http: reqwest::Client,
     pub(super) api: String,
+    pub(super) oauth: String,
 }
 
 impl Client {
     pub fn new() -> Result<Self> {
-        Self::build(API.into())
+        Self::build(API.into(), OAUTH.into())
     }
 
     pub fn with_endpoint(endpoint: &str) -> Result<Self> {
@@ -39,17 +41,19 @@ impl Client {
         {
             return Err(Error::InvalidEndpoint);
         }
-        Self::build(url.origin().ascii_serialization())
+        let origin = url.origin().ascii_serialization();
+        let oauth = format!("{origin}/v1/oauth2/token");
+        Self::build(origin, oauth)
     }
 
-    fn build(api: String) -> Result<Self> {
+    fn build(api: String, oauth: String) -> Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent(concat!("Trakkin-MyAnimeList/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(TIMEOUT)
             .build()?;
-        Ok(Self { http, api })
+        Ok(Self { http, api, oauth })
     }
 
     pub(super) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {

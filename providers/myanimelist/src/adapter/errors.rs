@@ -13,6 +13,26 @@ impl From<Error> for Failure {
                 "authentication_rejected",
                 "MyAnimeList rejected the access token. Reconnect your account.",
             ),
+            Error::OAuthClientRejected => Failure::coded(
+                Authentication,
+                "oauth_client_rejected",
+                "MyAnimeList rejected the OAuth client.",
+            ),
+            Error::AuthorizationCodeRejected => Failure::coded(
+                Authentication,
+                "authorization_code_rejected",
+                "MyAnimeList rejected the authorization code. Cancel and reconnect to get a new redirect URL.",
+            ),
+            Error::RefreshTokenRejected => Failure::coded(
+                Authentication,
+                "refresh_token_rejected",
+                "MyAnimeList rejected the refresh token. Reconnect your account.",
+            ),
+            Error::TokenRequestRejected => Failure::coded(
+                Authentication,
+                "token_request_rejected",
+                "MyAnimeList rejected the OAuth token request.",
+            ),
             Error::Forbidden => Failure::new(Permission, "MyAnimeList request is forbidden"),
             Error::NotFound => {
                 Failure::coded(InvalidInput, "not_found", "MyAnimeList resource not found")
