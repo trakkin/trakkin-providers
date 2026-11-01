@@ -5,6 +5,7 @@ use crate::model::{ListEntry, Media as NativeMedia};
 
 pub const KEY_NAMESPACE: &str = "anilist";
 pub const ANILIST: &str = "co.anilist";
+pub const MYANIMELIST: &str = "net.myanimelist";
 
 const STATUSES: [(Status, &str); 6] = [
     (Status::Active, "CURRENT"),
@@ -185,11 +186,17 @@ pub(crate) fn item(
         })
         .collect();
     let addresses = identity(&reference, domain);
+    let alternates = native
+        .id_mal
+        .filter(|id| *id > 0)
+        .map(|id| identity(&format!("{MYANIMELIST}://{}/{id}", domain.slug()), domain))
+        .unwrap_or_default();
     library::Item {
         key: native.id.to_string(),
         capability_profile: domain.entry_profile(entry.is_some_and(ListEntry::can_write_notes)),
         title,
         addresses,
+        alternates,
         extents,
         state: Some(state(domain, entry)),
         ..Default::default()

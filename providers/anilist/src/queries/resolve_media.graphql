@@ -1,6 +1,7 @@
-query ResolveMedia($id: Int!) {
-  Media(id: $id) {
+query ResolveMedia($id: Int, $idMal: Int, $type: MediaType) {
+  Media(id: $id, idMal: $idMal, type: $type) {
     id
+    idMal
     type
     episodes
     chapters

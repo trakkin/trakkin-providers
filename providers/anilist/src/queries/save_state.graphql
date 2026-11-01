@@ -50,6 +50,7 @@ mutation SaveState(
     }
     media {
       id
+      idMal
       type
       episodes
       chapters

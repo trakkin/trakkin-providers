@@ -142,11 +142,24 @@ impl AniListClient {
         viewer_id: u32,
         media_id: u32,
     ) -> Result<Option<(Media, Option<ListEntry>)>, AniListError> {
+        self.lookup_media(viewer_id, media_id, None).await
+    }
+
+    pub async fn lookup_media(
+        &self,
+        viewer_id: u32,
+        id: u32,
+        mal_type: Option<&str>,
+    ) -> Result<Option<(Media, Option<ListEntry>)>, AniListError> {
+        let variables = match mal_type {
+            Some(kind) => json!({ "idMal": id, "type": kind }),
+            None => json!({ "id": id }),
+        };
         let data: MediaData = match self
             .execute(
                 "ResolveMedia",
                 include_str!("queries/resolve_media.graphql"),
-                &json!({"id": media_id}),
+                &variables,
             )
             .await
         {
@@ -157,7 +170,13 @@ impl AniListClient {
         let Some(lookup) = data.media else {
             return Ok(None);
         };
-        if lookup.media.id != media_id {
+        let media_id = lookup.media.id;
+        if match mal_type {
+            Some(kind) => {
+                lookup.media.id_mal != Some(id) || lookup.media.media_type.as_deref() != Some(kind)
+            }
+            None => media_id != id,
+        } {
             return Err(AniListError::InvalidResponse);
         }
         let entry = lookup.media_list_entry;

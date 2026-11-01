@@ -3,7 +3,7 @@ use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{AniListAdapter, Session, errors::native_failure, library_domain};
 use crate::{
-    mapping::{self, ANILIST, MediaDomain},
+    mapping::{self, ANILIST, MYANIMELIST, MediaDomain},
     model::ListEntry,
 };
 
@@ -120,7 +120,7 @@ impl LibraryProvider for AniListAdapter {
             .collect();
         Ok(Profile {
             capability_profiles,
-            lookup_namespaces: vec![ANILIST.into()],
+            lookup_namespaces: vec![ANILIST.into(), MYANIMELIST.into()],
             identity_namespaces: vec![ANILIST.into()],
             maximum_writes: 1,
             mutation: Some(MutationContract {
@@ -187,15 +187,28 @@ impl LibraryProvider for AniListAdapter {
 
     async fn lookup(&self, source: Key, references: Vec<String>) -> Result<Matches> {
         let (session, domain) = self.source(&source).await?;
-        let prefix = format!("{ANILIST}://media/");
+        let native_prefix = format!("{ANILIST}://media/");
+        let mal_prefix = format!("{MYANIMELIST}://{}/", domain.slug());
         let mut matches = Vec::new();
         for reference in references {
-            let result = match reference.strip_prefix(&prefix) {
-                Some(key) => get(&session, domain, key)
-                    .await
-                    .map(|item| item.into_iter().collect()),
-                None => Err(Failure::unsupported()),
-            };
+            let result = async {
+                let found = if let Some(key) = reference.strip_prefix(&native_prefix) {
+                    get(&session, domain, key).await?
+                } else if let Some(key) = reference.strip_prefix(&mal_prefix) {
+                    let id = item_id(key)?;
+                    session
+                        .client
+                        .lookup_media(session.viewer.id, id, Some(domain.native_type()))
+                        .await
+                        .map_err(native_failure)?
+                        .map(|(native, entry)| mapping::item(domain, &native, entry.as_ref()))
+                } else {
+                    return Err(Failure::unsupported());
+                };
+
+                Ok(found.into_iter().collect())
+            }
+            .await;
             matches.push(Match::outcome(reference, result));
         }
         Ok(Matches { matches })

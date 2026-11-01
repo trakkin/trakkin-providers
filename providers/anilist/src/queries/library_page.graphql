@@ -27,6 +27,7 @@ query LibraryPage($userId: Int!, $type: MediaType!, $chunk: Int!, $perChunk: Int
         }
         media {
           id
+          idMal
           type
           episodes
           chapters

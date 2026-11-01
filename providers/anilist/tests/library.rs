@@ -34,7 +34,7 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
             "LibraryPage",
             json!({"MediaListCollection":{"hasNextChunk":false,"lists":[{"entries":[{
                 "id":10,"userId":20,"mediaId":30,"progress":5,"status":"CURRENT",
-                "media":{"id":30,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Tracked"}}
+                "media":{"id":30,"idMal":52,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Tracked"}}
             },{
                 "id":11,"userId":20,"mediaId":32,"progress":2,"status":"REPEATING","repeat":0,
                 "media":{"id":32,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Repeating"}}
@@ -69,7 +69,20 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
             .iter()
             .all(|item| item.capability_profile == capabilities.id)
     );
+    assert!(
+        profile
+            .lookup_namespaces
+            .iter()
+            .any(|name| name == "net.myanimelist")
+    );
     assert_eq!(profile.identity_namespaces, ["co.anilist"]);
+    assert_eq!(
+        page.items[0].alternates,
+        [
+            ContentAddress::reference("net.myanimelist://anime/52"),
+            ContentAddress::counter("net.myanimelist://anime/52", "episode", "episode"),
+        ]
+    );
     assert_eq!(page.items[0].extents[0].count, 12);
     assert!(page.items[0].extents[0].complete);
     let state = page.items[0].state.as_ref().unwrap();
