@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
-use super::{MyAnimeListAdapter, Session};
+use super::{MyAnimeListAdapter, Session, write};
 use crate::{
     client::Error,
     mapping::{self, NAMESPACE},
@@ -33,6 +33,8 @@ impl LibraryProvider for MyAnimeListAdapter {
                 Finished(()),
             ])
             .map(|kind| FieldProfile {
+                writable: !matches!(kind, Started(()) | Finished(())),
+                clearable: matches!(kind, Rating(())),
                 scale: matches!(kind, Rating(())).then(|| RatingScale {
                     minimum: "0".into(),
                     minimum_exclusive: true,
@@ -50,7 +52,7 @@ impl LibraryProvider for MyAnimeListAdapter {
                 semantic: Some("tracked".into()),
                 ..Default::default()
             },
-            false,
+            true,
         ));
         fields.push(FieldProfile::membership(
             "planned",
@@ -73,10 +75,16 @@ impl LibraryProvider for MyAnimeListAdapter {
             capability_profiles: vec![CapabilityProfile {
                 id: domain.profile_id().into(),
                 fields,
-                creatable: false,
+                creatable: true,
             }],
             lookup_namespaces: vec![NAMESPACE.into()],
             identity_namespaces: vec![NAMESPACE.into()],
+            maximum_writes: 1,
+            mutation: Some(MutationContract {
+                checks_revision: true,
+                atomic: false,
+                deduplicates_operations: false,
+            }),
             ..Default::default()
         })
     }
@@ -159,6 +167,20 @@ impl LibraryProvider for MyAnimeListAdapter {
         }
         Ok(Matches { matches })
     }
+
+    async fn write(&self, source: Key, mut writes: Vec<Write>) -> Result<Writes> {
+        let [write] = writes.as_mut_slice() else {
+            return Err(Failure::invalid("Expected one MyAnimeList write"));
+        };
+        let _guard = self.writes.lock().await;
+        let (session, domain) = self.source(&source).await?;
+        let result = write::execute(&session, domain, write)
+            .await
+            .unwrap_or_else(|failure| WriteResult::rejected(write.item.clone(), failure));
+        Ok(Writes {
+            results: vec![result],
+        })
+    }
 }
 
 async fn get(session: &Session, domain: Domain, key: &str) -> Result<Option<Item>> {
@@ -169,7 +191,7 @@ async fn get(session: &Session, domain: Domain, key: &str) -> Result<Option<Item
         .transpose()
 }
 
-fn item_id(key: &str) -> Result<u32> {
+pub(super) fn item_id(key: &str) -> Result<u32> {
     key.parse::<u32>()
         .ok()
         .filter(|id| *id > 0 && id.to_string() == key)

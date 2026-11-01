@@ -136,6 +136,14 @@ impl Axis {
         }
     }
 
+    pub fn parameter(self) -> &'static str {
+        match self {
+            Self::Episode => "num_watched_episodes",
+            Self::Chapter => "num_chapters_read",
+            Self::Volume => "num_volumes_read",
+        }
+    }
+
     pub fn progress(self, entry: &ListStatus) -> Option<u32> {
         match self {
             Self::Episode => entry.num_episodes_watched,

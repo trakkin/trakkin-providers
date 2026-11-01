@@ -4,13 +4,13 @@ use trakkin_provider_sdk::{
     common::CalendarDate,
     control::{ProviderControl, model::*},
     library::{
-        self, ContentAddress, FieldValue, LibraryProvider, Observation, Status, field, item_result,
-        moment, value,
+        self, ContentAddress, FieldValue, LibraryProvider, Observation, Status, Write, field,
+        item_result, moment, value, write_result::Outcome,
     },
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path, query_param, query_param_contains},
+    matchers::{body_string, header, method, path, query_param, query_param_contains},
 };
 
 async fn open(server: &MockServer) -> MyAnimeListAdapter {
@@ -72,6 +72,30 @@ async fn media(server: &MockServer, kind: &str, id: u32, body: Json) {
         .await;
 }
 
+async fn rated_series(server: &MockServer, score: u32) {
+    media(
+        server,
+        "anime",
+        7,
+        json!({
+            "id":7,"title":"Series","my_list_status":{"status":"watching","score":score}
+        }),
+    )
+    .await;
+}
+
+async fn write(adapter: &MyAnimeListAdapter, kind: &str, write: Write) -> Outcome {
+    adapter
+        .write(source(kind), vec![write])
+        .await
+        .unwrap()
+        .results
+        .pop()
+        .unwrap()
+        .outcome
+        .unwrap()
+}
+
 #[tokio::test]
 async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates() {
     let server = MockServer::start().await;
@@ -80,6 +104,7 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     let profile = adapter.describe(source.clone()).await.unwrap();
     assert_eq!(profile.lookup_namespaces, ["net.myanimelist"]);
     assert_eq!(profile.identity_namespaces, ["net.myanimelist"]);
+    assert_eq!(profile.maximum_writes, 1);
     let [capabilities] = profile.capability_profiles.as_slice() else {
         panic!("expected one list profile")
     };
@@ -91,6 +116,7 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
         f.list
             .as_ref()
             .is_some_and(|list| list.semantic.as_deref() == Some("planned"))
+            && !f.writable
     }));
     let tracked = json!({
         "node": {
@@ -301,4 +327,212 @@ async fn manga_reads_and_lookups_keep_namespaces_and_results_distinct() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn creating_anime_requires_permission_and_a_current_revision() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    media(
+        &server,
+        "anime",
+        42,
+        json!({"id":42,"title":"New","num_episodes":12,"status":"finished_airing"}),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/v2/anime/42/my_list_status"))
+        .and(header("authorization", "Bearer test"))
+        .and(header("content-type", "application/x-www-form-urlencoded"))
+        .and(body_string(
+            "num_watched_episodes=3&score=8&status=watching",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status":"watching","score":8,"num_episodes_watched":3})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut request = Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
+        item: "42".into(),
+        expected_revision: Some("absent".into()),
+        fields: vec![progress("episode", 3), rating("8")],
+        ..Default::default()
+    };
+    assert!(matches!(
+        write(&adapter, "anime", request.clone()).await,
+        Outcome::Rejected(_)
+    ));
+    request.operation = trakkin_provider_sdk::library::Operation::Create as i32;
+    let stale = Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
+        expected_revision: Some("old".into()),
+        ..request.clone()
+    };
+    assert!(matches!(
+        write(&adapter, "anime", stale).await,
+        Outcome::Conflicted(_)
+    ));
+    for invalid in [
+        FieldValue::new(
+            field::Kind::Membership("tracked".into()),
+            value::Kind::Flag(false),
+        ),
+        FieldValue::new(
+            field::Kind::Membership("planned".into()),
+            value::Kind::Flag(true),
+        ),
+        progress("episode", 13),
+        progress("volume", 1),
+        rating("0"),
+        rating("1.5"),
+        rating("11"),
+        completions(0),
+        completions(1),
+    ] {
+        let invalid = Write {
+            operation: trakkin_provider_sdk::library::Operation::Update as i32,
+            fields: vec![invalid],
+            ..request.clone()
+        };
+        assert!(matches!(
+            write(&adapter, "anime", invalid).await,
+            Outcome::Rejected(_)
+        ));
+    }
+    let Outcome::Applied(item) = write(&adapter, "anime", request).await else {
+        panic!()
+    };
+    let state = item.state.unwrap();
+    assert!(
+        state.tracked
+            && state
+                .fields
+                .iter()
+                .any(|v| v.confirms(&progress("episode", 3)))
+    );
+    assert_ne!(state.revision.as_deref(), Some("absent"));
+}
+
+#[tokio::test]
+async fn manga_sends_only_changed_fields_and_converts_total_completions() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    let before = json!({
+        "status": "completed", "num_chapters_read": 7, "num_volumes_read": 1,
+        "is_rereading": true, "num_times_reread": 0, "score": 9
+    });
+    let after = json!({
+        "status": "completed", "num_chapters_read": 7, "num_volumes_read": 2,
+        "is_rereading": false, "num_times_reread": 1, "score": 0
+    });
+    media(
+        &server,
+        "manga",
+        4,
+        json!({"id": 4, "title": "Series", "my_list_status": before}),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/v2/manga/4/my_list_status"))
+        .and(body_string(
+            "num_volumes_read=2&score=0&num_times_reread=1&status=completed&is_rereading=false",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(after))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut request = Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
+        item: "4".into(),
+        fields: vec![progress("chapter", 7)],
+        ..Default::default()
+    };
+    let Outcome::Unchanged(unchanged) = write(&adapter, "manga", request.clone()).await else {
+        panic!()
+    };
+    request.expected_revision = unchanged.state.unwrap().revision;
+    request.fields.extend([
+        progress("volume", 2),
+        clear_rating(),
+        completions(2),
+        status(Status::Completed),
+    ]);
+    let Outcome::Applied(item) = write(&adapter, "manga", request).await else {
+        panic!()
+    };
+    assert_eq!(item.addresses.len(), 3);
+    assert_eq!(item.capability_profile, unchanged.capability_profile);
+    assert!(
+        item.state
+            .unwrap()
+            .fields
+            .iter()
+            .any(|v| v.confirms(&completions(2)))
+    );
+}
+
+#[tokio::test]
+async fn equivalent_ratings_are_noops_and_changed_ratings_use_native_integers() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    rated_series(&server, 8).await;
+    Mock::given(method("PUT"))
+        .and(path("/v2/anime/7/my_list_status"))
+        .and(body_string("score=9"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"status":"watching","score":9})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    for score in ["8.0", "9.00"] {
+        let request = Write {
+            operation: trakkin_provider_sdk::library::Operation::Update as i32,
+            item: "7".into(),
+            fields: vec![rating(score)],
+            ..Default::default()
+        };
+        let outcome = write(&adapter, "anime", request).await;
+        if score == "8.0" {
+            assert!(matches!(outcome, Outcome::Unchanged(_)), "{outcome:?}");
+        } else {
+            assert!(matches!(outcome, Outcome::Applied(_)), "{outcome:?}");
+        }
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn unconfirmed_writes_are_uncertain() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    rated_series(&server, 6).await;
+    let request = Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
+        item: "7".into(),
+        fields: vec![rating("7")],
+        ..Default::default()
+    };
+    for response in [
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(200).set_body_json(json!({"status":"watching","score":6})),
+    ] {
+        Mock::given(method("PUT"))
+            .and(path("/v2/anime/7/my_list_status"))
+            .and(body_string("score=7"))
+            .respond_with(response)
+            .expect(1)
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            write(&adapter, "anime", request.clone()).await,
+            Outcome::Uncertain(_)
+        ));
+    }
 }

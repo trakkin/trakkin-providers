@@ -33,6 +33,18 @@ fn statuses(domain: Domain) -> [(Status, &'static str); 5] {
     ]
 }
 
+pub fn native_status(domain: Domain, status: Status) -> Result<&'static str> {
+    let status = if status == Status::Repeating {
+        Status::Completed
+    } else {
+        status
+    };
+    statuses(domain)
+        .into_iter()
+        .find_map(|(key, name)| (status == key).then_some(name))
+        .ok_or_else(library::Failure::unsupported)
+}
+
 impl ListStatus {
     fn status(&self, domain: Domain) -> Option<Status> {
         if self.repeating == Some(true) {
@@ -44,7 +56,7 @@ impl ListStatus {
             .find_map(|(key, name)| (raw == name).then_some(key))
     }
 
-    fn completions(&self) -> Option<u32> {
+    pub fn completions(&self) -> Option<u32> {
         let repeats = self.repeats?;
         if repeats > 0
             || self.status.as_deref() == Some("completed")

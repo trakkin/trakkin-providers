@@ -1,6 +1,7 @@
 mod authentication;
 mod errors;
 mod library;
+mod write;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -21,6 +22,7 @@ pub struct MyAnimeListAdapter {
     client: Arc<Client>,
     session: Arc<RwLock<Option<Arc<Session>>>>,
     pending: Arc<Mutex<HashMap<String, authentication::Pending>>>,
+    writes: Arc<Mutex<()>>,
 }
 
 impl MyAnimeListAdapter {
@@ -37,6 +39,7 @@ impl MyAnimeListAdapter {
             client: Arc::new(client),
             session: Default::default(),
             pending: Default::default(),
+            writes: Default::default(),
         }
     }
 

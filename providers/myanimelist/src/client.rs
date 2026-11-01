@@ -10,7 +10,7 @@ use trakkin_provider_sdk::control::model::{
     ConnectionConfiguration, Credentials, CredentialsError, Revision, SecretPatch, Secrets,
 };
 
-use crate::model::{Domain, Media, Page, Viewer};
+use crate::model::{Domain, ListStatus, Media, Page, Viewer};
 
 pub const ACCESS_TOKEN: &str = "access_token";
 pub const CLIENT_ID: &str = "c34a0d2a062fb81bbeec35594edbb23b";
@@ -34,6 +34,11 @@ pub enum Error {
     Transport,
     Unavailable,
     InvalidResponse,
+}
+
+pub enum Save {
+    Saved(ListStatus),
+    Uncertain(Error),
 }
 
 #[derive(Deserialize)]
@@ -242,16 +247,36 @@ impl Session {
         .await
     }
 
+    fn url(&self, domain: Domain, id: u32) -> String {
+        format!("{}/v2/{}/{id}", self.client.api, domain.slug())
+    }
+
     pub async fn media(&self, domain: Domain, id: u32) -> Result<Option<Media>> {
         let request = self
             .client
             .http
-            .get(format!("{}/v2/{}/{id}", self.client.api, domain.slug()))
+            .get(self.url(domain, id))
             .query(&[("fields", domain.fields("my_list_status"))]);
         match self.read::<Media>(request).await {
             Ok(media) if media.id == id => Ok(Some(media)),
             Ok(_) => Err(Error::InvalidResponse),
             Err(Error::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn save(&self, domain: Domain, id: u32, fields: &[(&str, String)]) -> Result<Save> {
+        let request = self
+            .client
+            .http
+            .put(format!("{}/my_list_status", self.url(domain, id)))
+            .form(fields)
+            .bearer_auth(&self.access_token);
+        match self.client.json(request).await {
+            Ok(entry) => Ok(Save::Saved(entry)),
+            Err(error @ (Error::Transport | Error::Unavailable | Error::InvalidResponse)) => {
+                Ok(Save::Uncertain(error))
+            }
             Err(error) => Err(error),
         }
     }
