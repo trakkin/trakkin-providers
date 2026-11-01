@@ -6,6 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use reqwest::{RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
+use tokio::sync::Mutex;
 use trakkin_provider_sdk::control::model::{
     ConnectionConfiguration, Credentials, CredentialsError, Revision, SecretPatch, Secrets,
 };
@@ -27,6 +28,7 @@ pub enum Error {
     AuthorizationCodeRejected,
     RefreshTokenRejected,
     TokenRequestRejected,
+    AccountChanged,
     Forbidden,
     NotFound,
     InvalidRequest,
@@ -38,6 +40,7 @@ pub enum Error {
 
 pub enum Save {
     Saved(ListStatus),
+    CredentialsRenewed,
     Uncertain(Error),
 }
 
@@ -55,7 +58,8 @@ struct OAuthRejection {
 pub struct Session {
     client: Arc<Client>,
     pub viewer: Viewer,
-    access_token: String,
+    credentials: Credentials,
+    verified_revision: Mutex<Revision>,
 }
 
 impl From<reqwest::Error> for Error {
@@ -170,23 +174,30 @@ impl Client {
     async fn renew(
         &self,
         credentials: &Credentials,
+        expected: Option<u32>,
         rejected: Revision,
-    ) -> Result<(TokenPair, Viewer)> {
+    ) -> Result<(Revision, Viewer)> {
         let mut verified = None;
         let current = credentials
             .refresh_with(rejected, |current| async {
                 let (_, tokens) = TokenPair::parse(current)?;
                 let (next, viewer) = self.refresh(&tokens).await?;
+                if expected.is_some_and(|id| id != viewer.id) {
+                    return Err(Error::AccountChanged);
+                }
                 verified = Some((next.access_token.clone(), viewer));
-                Ok::<_, Error>(next.patches())
+                Ok(next.patches())
             })
             .await?;
-        let (_, tokens) = TokenPair::parse(current)?;
+        let (revision, tokens) = TokenPair::parse(current)?;
         let viewer = match verified {
             Some((token, viewer)) if token == tokens.access_token => viewer,
             _ => self.viewer(&tokens).await?,
         };
-        Ok((tokens, viewer))
+        if expected.is_some_and(|id| id != viewer.id) {
+            return Err(Error::AccountChanged);
+        }
+        Ok((revision, viewer))
     }
 
     async fn refresh(&self, credentials: &TokenPair) -> Result<(TokenPair, Viewer)> {
@@ -211,28 +222,60 @@ impl Client {
 
 impl Session {
     pub async fn connect(client: Arc<Client>, config: ConnectionConfiguration) -> Result<Self> {
-        let (revision, tokens) = TokenPair::configured(&config)?;
-        let (tokens, viewer) = match client.viewer(&tokens).await {
-            Ok(viewer) => (tokens, viewer),
-            Err(Error::Unauthorized) => client.renew(&config.credentials, revision).await?,
+        let (snapshot_revision, tokens) = TokenPair::configured(&config)?;
+        let credentials = config.credentials;
+        let (revision, viewer) = match client.viewer(&tokens).await {
+            Ok(viewer) => (snapshot_revision, viewer),
+            Err(Error::Unauthorized) => client.renew(&credentials, None, snapshot_revision).await?,
             Err(error) => return Err(error),
         };
         Ok(Self {
             client,
             viewer,
-            access_token: tokens.access_token,
+            credentials,
+            verified_revision: Mutex::new(revision),
         })
     }
 
-    async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
-        self.client
-            .json(request.bearer_auth(&self.access_token))
-            .await
+    async fn authorization(&self) -> Result<(Revision, TokenPair)> {
+        let mut verified = self.verified_revision.lock().await;
+        let (revision, tokens) = TokenPair::parse(self.credentials.current())?;
+        if revision != *verified {
+            if self.client.viewer(&tokens).await?.id != self.viewer.id {
+                return Err(Error::AccountChanged);
+            }
+            *verified = revision;
+        }
+        Ok((revision, tokens))
+    }
+
+    async fn renew(&self, rejected: Revision) -> Result<()> {
+        let mut verified = self.verified_revision.lock().await;
+        if *verified == rejected {
+            *verified = self
+                .client
+                .renew(&self.credentials, Some(self.viewer.id), rejected)
+                .await?
+                .0;
+        }
+        Ok(())
+    }
+
+    async fn read<T: DeserializeOwned>(&self, request: impl Fn() -> RequestBuilder) -> Result<T> {
+        let send = |auth: TokenPair| self.client.json(request().bearer_auth(auth.access_token));
+        let (revision, auth) = self.authorization().await?;
+        match send(auth).await {
+            Err(Error::Unauthorized) => {
+                self.renew(revision).await?;
+                send(self.authorization().await?.1).await
+            }
+            result => result,
+        }
     }
 
     pub async fn list(&self, domain: Domain, offset: u32, limit: u32) -> Result<Page> {
         let slug = domain.slug();
-        self.read(
+        self.read(|| {
             self.client
                 .http
                 .get(format!("{}/v2/users/@me/{slug}list", self.client.api))
@@ -242,8 +285,8 @@ impl Session {
                     ("nsfw", "true".into()),
                     ("offset", offset.to_string()),
                     ("limit", limit.to_string()),
-                ]),
-        )
+                ])
+        })
         .await
     }
 
@@ -252,12 +295,13 @@ impl Session {
     }
 
     pub async fn media(&self, domain: Domain, id: u32) -> Result<Option<Media>> {
-        let request = self
-            .client
-            .http
-            .get(self.url(domain, id))
-            .query(&[("fields", domain.fields("my_list_status"))]);
-        match self.read::<Media>(request).await {
+        let get = || {
+            self.client
+                .http
+                .get(self.url(domain, id))
+                .query(&[("fields", domain.fields("my_list_status"))])
+        };
+        match self.read::<Media>(get).await {
             Ok(media) if media.id == id => Ok(Some(media)),
             Ok(_) => Err(Error::InvalidResponse),
             Err(Error::NotFound) => Ok(None),
@@ -266,14 +310,19 @@ impl Session {
     }
 
     pub async fn save(&self, domain: Domain, id: u32, fields: &[(&str, String)]) -> Result<Save> {
+        let (revision, auth) = self.authorization().await?;
         let request = self
             .client
             .http
             .put(format!("{}/my_list_status", self.url(domain, id)))
             .form(fields)
-            .bearer_auth(&self.access_token);
+            .bearer_auth(auth.access_token);
         match self.client.json(request).await {
             Ok(entry) => Ok(Save::Saved(entry)),
+            Err(Error::Unauthorized) => {
+                self.renew(revision).await?;
+                Ok(Save::CredentialsRenewed)
+            }
             Err(error @ (Error::Transport | Error::Unavailable | Error::InvalidResponse)) => {
                 Ok(Save::Uncertain(error))
             }

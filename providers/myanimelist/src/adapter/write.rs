@@ -17,29 +17,42 @@ pub(super) async fn execute(
     }
     let id = item_id(&write.item)?;
     normalize_ratings(&mut write.fields)?;
-    let media = session
-        .media(domain, id)
-        .await?
-        .ok_or_else(|| Failure::invalid("Unknown MyAnimeList item"))?;
-    let before = mapping::item(domain, &media, media.my_list_status.as_ref())?;
-    let state = before.state.as_ref().ok_or(Error::InvalidResponse)?;
-    if write.expected_revision.is_some() && write.expected_revision != state.revision {
-        return Ok(WriteResult::conflicted(before));
+    let mut retry_revision = None;
+    loop {
+        let media = session
+            .media(domain, id)
+            .await?
+            .ok_or_else(|| Failure::invalid("Unknown MyAnimeList item"))?;
+        let before = mapping::item(domain, &media, media.my_list_status.as_ref())?;
+        let state = before.state.as_ref().ok_or(Error::InvalidResponse)?;
+        let expected = retry_revision.as_ref().or(write.expected_revision.as_ref());
+        if expected.is_some() && expected != state.revision.as_ref() {
+            return Ok(WriteResult::conflicted(before));
+        }
+        if state.tracked && write.operation() == Operation::Create {
+            return Ok(WriteResult::conflicted(before));
+        }
+        if !state.tracked && write.operation() != Operation::Create {
+            return Err(Failure::invalid("Entry creation was not requested"));
+        }
+        let params = parameters(domain, &media, state, &write.fields)?;
+        if params.is_empty() {
+            return Ok(WriteResult::unchanged(before));
+        }
+        match session.save(domain, id, &params).await? {
+            Save::CredentialsRenewed if retry_revision.is_none() => {
+                retry_revision = Some(state.revision.clone().ok_or(Error::InvalidResponse)?);
+            }
+            Save::CredentialsRenewed => return Err(Error::Unauthorized.into()),
+            Save::Uncertain(error) => {
+                return Ok(WriteResult::uncertain(write.item.clone(), error.into()));
+            }
+            Save::Saved(saved) => {
+                let after = mapping::item(domain, &media, Some(&saved));
+                return Ok(confirm(write, after));
+            }
+        }
     }
-    if state.tracked && write.operation() == Operation::Create {
-        return Ok(WriteResult::conflicted(before));
-    }
-    if !state.tracked && write.operation() != Operation::Create {
-        return Err(Failure::invalid("Entry creation was not requested"));
-    }
-    let params = parameters(domain, &media, state, &write.fields)?;
-    if params.is_empty() {
-        return Ok(WriteResult::unchanged(before));
-    }
-    Ok(match session.save(domain, id, &params).await? {
-        Save::Uncertain(error) => WriteResult::uncertain(write.item.clone(), error.into()),
-        Save::Saved(saved) => confirm(write, mapping::item(domain, &media, Some(&saved))),
-    })
 }
 
 fn confirm(write: &Write, after: Result<Item>) -> WriteResult {

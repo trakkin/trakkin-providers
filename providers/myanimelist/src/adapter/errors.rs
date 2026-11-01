@@ -33,6 +33,11 @@ impl From<Error> for Failure {
                 "token_request_rejected",
                 "MyAnimeList rejected the OAuth token request.",
             ),
+            Error::AccountChanged => Failure::coded(
+                Authentication,
+                "account_changed",
+                "The new credentials belong to a different MyAnimeList account.",
+            ),
             Error::Forbidden => Failure::new(Permission, "MyAnimeList request is forbidden"),
             Error::NotFound => {
                 Failure::coded(InvalidInput, "not_found", "MyAnimeList resource not found")

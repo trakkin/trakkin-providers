@@ -506,6 +506,107 @@ async fn equivalent_ratings_are_noops_and_changed_ratings_use_native_integers() 
 }
 
 #[tokio::test]
+async fn refreshing_during_a_write_rechecks_the_original_revision_before_retrying() {
+    for (observed, should_retry) in [(3, true), (5, false)] {
+        let server = MockServer::start().await;
+        Mock::given(path("/v2/users/@me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"name":"Owner"})))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(path("/v1/oauth2/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token":"renewed", "refresh_token":"next"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for (token, count) in [("original", 3), ("renewed", observed)] {
+            let current = json!({
+                "id":7, "title":"Series",
+                "my_list_status":{"status":"watching", "num_episodes_watched":count}
+            });
+            Mock::given(method("GET"))
+                .and(path("/v2/anime/7"))
+                .and(header("authorization", format!("Bearer {token}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(current))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("PUT"))
+            .and(header("authorization", "Bearer original"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(header("authorization", "Bearer renewed"))
+            .and(body_string("num_watched_episodes=4"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status":"watching", "num_episodes_watched":4
+            })))
+            .expect(u64::from(should_retry))
+            .mount(&server)
+            .await;
+        let adapter = MyAnimeListAdapter::with_endpoint(&server.uri()).unwrap();
+        let secrets = [("access_token", "original"), ("refresh_token", "refresh")]
+            .into_iter()
+            .map(|(key, token)| SecretValue {
+                key: key.into(),
+                value: token.as_bytes().to_vec(),
+            })
+            .collect();
+        let credentials = Credentials::for_testing(secrets);
+        adapter
+            .open_connection(ConnectionConfiguration {
+                settings: vec![],
+                credentials: credentials.clone(),
+            })
+            .await
+            .unwrap();
+        let request = Write {
+            operation: trakkin_provider_sdk::library::Operation::Update as i32,
+            item: "7".into(),
+            fields: vec![progress("episode", 4)],
+            ..Default::default()
+        };
+        let outcome = write(&adapter, "anime", request).await;
+        if should_retry {
+            assert!(matches!(outcome, Outcome::Applied(_)), "{outcome:?}");
+        } else {
+            let Outcome::Conflicted(item) = outcome else {
+                panic!("{outcome:?}")
+            };
+            assert!(
+                item.state
+                    .unwrap()
+                    .fields
+                    .iter()
+                    .any(|v| v.confirms(&progress("episode", observed)))
+            );
+        }
+        let saved = credentials.current();
+        assert_eq!(saved.revision, 1);
+        assert_eq!(
+            saved.values,
+            vec![
+                SecretValue {
+                    key: "access_token".into(),
+                    value: b"renewed".to_vec()
+                },
+                SecretValue {
+                    key: "refresh_token".into(),
+                    value: b"next".to_vec()
+                }
+            ]
+        );
+        adapter.discover_sources().await.unwrap();
+        assert_eq!(credentials.current(), saved);
+    }
+}
+
+#[tokio::test]
 async fn unconfirmed_writes_are_uncertain() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

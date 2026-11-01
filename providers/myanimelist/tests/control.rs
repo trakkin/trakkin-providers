@@ -7,7 +7,10 @@ use std::{
 use reqwest::Url;
 use serde_json::json;
 use trakkin_provider_myanimelist::MyAnimeListAdapter;
-use trakkin_provider_sdk::control::{ProviderControl, model::*};
+use trakkin_provider_sdk::{
+    control::{ProviderControl, model::*},
+    library::LibraryProvider,
+};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{body_string_contains, header, method, path},
@@ -290,6 +293,81 @@ fn refresh_config() -> ConnectionConfiguration {
                 .collect(),
         ),
     }
+}
+
+async fn mock_different_accounts(server: &MockServer) {
+    for (id, token) in [(1, "original"), (2, "wrong-account")] {
+        Mock::given(path("/v2/users/@me"))
+            .and(header("authorization", format!("Bearer {token}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":id,"name":"User"})))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn an_open_session_rechecks_replaced_credentials_before_reading() {
+    let server = MockServer::start().await;
+    mock_different_accounts(&server).await;
+    let adapter = adapter(&server);
+    let config = refresh_config();
+    let credentials = config.credentials.clone();
+    adapter.open_connection(config).await.unwrap();
+    let source = Key::new("myanimelist", "anime:1");
+    credentials
+        .update(vec![SecretPatch::Set {
+            key: "access_token".into(),
+            value: b"wrong-account".to_vec(),
+        }])
+        .await
+        .unwrap();
+    let error = adapter
+        .list_items(source.clone(), None, 5)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "account_changed");
+    credentials
+        .update(vec![SecretPatch::Remove {
+            key: "access_token".into(),
+        }])
+        .await
+        .unwrap();
+    let error = adapter.list_items(source, None, 5).await.unwrap_err();
+    assert_eq!(error.message, "Invalid MyAnimeList credentials");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_refresh_cannot_redirect_an_open_session_to_another_account() {
+    let server = MockServer::start().await;
+    let adapter = adapter(&server);
+    mock_different_accounts(&server).await;
+    Mock::given(path("/v2/users/@me/animelist"))
+        .and(header("authorization", "Bearer original"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/oauth2/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token":"wrong-account","refresh_token":"new"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let config = refresh_config();
+    let credentials = config.credentials.clone();
+    adapter.open_connection(config).await.unwrap();
+    let error = adapter
+        .list_items(Key::new("myanimelist", "anime:1"), None, 5)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, FailureKind::Authentication);
+    adapter.discover_sources().await.unwrap();
+    assert_eq!(credentials.current().revision, 0);
+    assert_eq!(server.received_requests().await.unwrap().len(), 4);
 }
 
 #[tokio::test]
