@@ -17,14 +17,14 @@ npm.package_manager = "pnpm"
 CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
-"aqua:evilmartians/lefthook" = "2.2.1"
-"aqua:oras-project/oras" = "1.3.4"
+"aqua:evilmartians/lefthook" = "2.2.2"
+"aqua:oras-project/oras" = "1.3.6"
 "aqua:pnpm/pnpm" = "12.8.1"
 "aqua:sourcemeta/jsonschema" = "16.9.0"
 "cargo:cargo-edit" = "0.13.13"
 "core:node" = "26.10.0"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
-"npm:oxfmt" = "0.72.0"
+"npm:oxfmt" = "0.75.0"
 
 [task_templates.registry]
 usage = 'arg "[args]..." var_max=0 hide=#true'
@@ -111,7 +111,8 @@ echo "Registry ready at http://127.0.0.1:$port"
 [tasks."stop:registry"]
 extends = "registry"
 description = "Stop the local OCI registry server"
-run = "docker stop {{vars.id}} 2>/dev/null || true"
+skip_if = "! docker container inspect {{vars.id}}"
+run = "docker stop {{vars.id}}"
 
 [tasks.test]
 description = "Run the full test suite"
