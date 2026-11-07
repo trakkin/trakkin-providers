@@ -2,6 +2,7 @@ monorepo_root = true
 
 [monorepo]
 config_roots = ["providers/*", "release"]
+lockfile = true
 
 [monorepo.path_aliases]
 anilist = "providers/anilist"

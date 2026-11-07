@@ -4,6 +4,7 @@ mod configuration;
 mod episode_address;
 mod errors;
 mod library;
+mod signals;
 mod write;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -43,6 +44,7 @@ struct PlexConnection {
     client: PlexClient,
     server: ServerInfo,
     user_id: Option<u64>,
+    webhook_account: Option<u64>,
     sections: Arc<RwLock<HashMap<String, LibrarySection>>>,
 }
 
@@ -153,6 +155,7 @@ impl PlexAdapter {
                 server,
                 user,
                 fields: Self::configuration_fields(),
+                webhook_account: None,
             },
             patches,
         ))
@@ -291,6 +294,7 @@ impl ProviderControl for PlexAdapter {
             client: resolved.client,
             server: resolved.server,
             user_id: (resolved.user.id != 0).then_some(resolved.user.id),
+            webhook_account: resolved.webhook_account,
             sections: Arc::new(RwLock::new(HashMap::new())),
         };
         *self.configuration.write().await = resolved.fields;

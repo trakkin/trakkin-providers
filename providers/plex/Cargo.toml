@@ -10,7 +10,9 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+futures-util = "0.3.34"
 hex = "0.4.3"
+multer = "3.1.0"
 quick-xml = { version = "0.42.0", features = ["serialize"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "query", "rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -29,7 +31,7 @@ wiremock = "0.6.5"
 [workspace]
 
 [workspace.dependencies]
-trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "da002c825103a24962b287993383fe0eb15b7f91" }
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "01d188ac3dd8ac710b895fd8d21521342d56f403" }
 
 [profile.dev]
 debug = "line-tables-only"

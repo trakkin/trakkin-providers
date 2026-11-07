@@ -50,10 +50,12 @@ pub(super) struct ResolvedUser {
     pub server: ServerInfo,
     pub user: ServerAccount,
     pub fields: Vec<ConfigurationField>,
+    pub webhook_account: Option<u64>,
 }
 
 pub(super) struct ServerUsers {
     machine_identifier: String,
+    signed_in_id: u64,
     owner_id: u64,
     owner_token: String,
     users: Vec<ServerAccount>,
@@ -206,6 +208,7 @@ impl PlexAdapter {
         }
         Ok(ServerUsers {
             machine_identifier: identity.machine_identifier,
+            signed_in_id: signed_in.id,
             owner_id: own_id,
             owner_token: root_token,
             users,
@@ -260,6 +263,11 @@ impl PlexAdapter {
         Ok(ResolvedUser {
             client,
             server,
+            webhook_account: Some(if selected.id == 1 {
+                directory.signed_in_id
+            } else {
+                selected.id
+            }),
             user: selected,
             fields,
         })

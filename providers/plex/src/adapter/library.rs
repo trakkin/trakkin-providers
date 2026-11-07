@@ -41,6 +41,7 @@ impl LibraryProvider for PlexAdapter {
                 atomic: false,
                 deduplicates_operations: false,
             }),
+            callbacks: connection.webhook_account.is_some(),
             ..Default::default()
         })
     }
@@ -157,6 +158,10 @@ impl LibraryProvider for PlexAdapter {
             })
             .collect();
         Ok(Items { items })
+    }
+
+    async fn callback(&self, request: CallbackRequest) -> Result<CallbackResponse> {
+        self.webhook(request).await
     }
 
     async fn write(&self, source: Key, writes: Vec<Write>) -> Result<Writes> {
