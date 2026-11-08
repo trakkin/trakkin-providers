@@ -248,6 +248,51 @@ async fn history_binds_the_effective_page_size_even_when_the_first_page_is_filte
 }
 
 #[tokio::test]
+async fn history_accepts_reordered_and_overlapping_pages_but_rejects_a_stalled_feed() {
+    let server = MockServer::start().await;
+    for (page, ids) in [(1, [5, 3, 3]), (2, [3, 4, 2]), (3, [4, 2, 3])] {
+        let activities = ids.map(|id| json!({
+            "id": id, "userId":20, "createdAt":123, "status":"completed", "media":{"id":30,"type":"ANIME"}
+        }));
+        graphql("LibraryEvents")
+            .and(body_partial_json(json!({"variables":{"page":page}})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data":{"Page":{
+                    "pageInfo":{"hasNextPage":true}, "activities":activities
+                }}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let adapter = open(&server).await;
+    let source = Key::new("anilist", "anime:20");
+    let mut cursor = None;
+    for expected in [["5", "3"], ["4", "2"]] {
+        let page = adapter
+            .list_events(source.clone(), cursor, 3, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            page.events
+                .iter()
+                .map(|e| e.id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        cursor = page.cursor;
+    }
+    let error = adapter
+        .list_events(source, cursor, 3, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.kind,
+        trakkin_provider_sdk::common::FailureKind::InvalidData
+    );
+}
+
+#[tokio::test]
 async fn planning_reflects_status_and_read_only_list_changes_never_create_or_update_entries() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

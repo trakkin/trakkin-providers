@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{Timestamp, library::*};
 
@@ -10,6 +12,7 @@ struct Cursor {
     since: i64,
     page: i32,
     limit: u32,
+    previous_ids: BTreeSet<u64>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +72,7 @@ impl AniListAdapter {
                 since,
                 page: 1,
                 limit,
+                previous_ids: BTreeSet::new(),
             });
         if cursor.source != source
             || cursor.since != since
@@ -104,6 +108,7 @@ impl AniListAdapter {
                 "AniList returned too many activities",
             ));
         }
+        let mut ids = BTreeSet::new();
         let mut events = Vec::new();
         for activity in response.page.activities.into_iter().flatten() {
             if activity.user_id != session.viewer.id {
@@ -112,9 +117,21 @@ impl AniListAdapter {
                     "AniList returned another account's activity",
                 ));
             }
-            events.extend(event(activity, domain));
+            if ids.insert(activity.id)
+                && !cursor.previous_ids.contains(&activity.id)
+                && let Some(event) = event(activity, domain)
+            {
+                events.push(event);
+            }
         }
         if more {
+            if ids.is_subset(&cursor.previous_ids) {
+                return Err(Failure::new(
+                    FailureKind::InvalidData,
+                    "AniList history did not advance",
+                ));
+            }
+            cursor.previous_ids = ids;
             cursor.page = cursor
                 .page
                 .checked_add(1)
