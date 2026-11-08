@@ -21,6 +21,7 @@ pub struct ServerInfo {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlexAccount {
+    pub uuid: Option<String>,
     #[serde(default)]
     pub id: u64,
     #[serde(default)]

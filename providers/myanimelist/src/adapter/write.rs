@@ -12,7 +12,7 @@ pub(super) async fn execute(
     domain: Domain,
     write: &mut Write,
 ) -> Result<WriteResult> {
-    if write.fields.is_empty() {
+    if write.event.is_some() || write.fields.is_empty() {
         return Err(Failure::unsupported());
     }
     let id = item_id(&write.item)?;

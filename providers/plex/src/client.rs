@@ -114,6 +114,15 @@ impl PlexClient {
         decode_response(response).await
     }
 
+    pub(crate) async fn post_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl serde::Serialize,
+    ) -> Result<T, PlexError> {
+        let response = send(self.request(Method::POST, path)?.json(body)).await?;
+        decode_response(response).await
+    }
+
     pub async fn send(&self, method: Method, path: &str) -> Result<(), PlexError> {
         self.send_with_query(method, path, &[]).await
     }

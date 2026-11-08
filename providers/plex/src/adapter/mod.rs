@@ -1,5 +1,6 @@
 mod accounts;
 mod authentication;
+mod community;
 mod configuration;
 mod episode_address;
 mod errors;
@@ -46,6 +47,7 @@ struct PlexConnection {
     server: ServerInfo,
     user_id: Option<u64>,
     webhook_account: Option<u64>,
+    community: Option<community::Community>,
     sections: Arc<RwLock<HashMap<String, LibrarySection>>>,
 }
 
@@ -157,6 +159,7 @@ impl PlexAdapter {
                 user,
                 fields: Self::configuration_fields(),
                 webhook_account: None,
+                community: None,
             },
             patches,
         ))
@@ -296,6 +299,7 @@ impl ProviderControl for PlexAdapter {
             server: resolved.server,
             user_id: (resolved.user.id != 0).then_some(resolved.user.id),
             webhook_account: resolved.webhook_account,
+            community: resolved.community,
             sections: Arc::new(RwLock::new(HashMap::new())),
         };
         *self.configuration.write().await = resolved.fields;

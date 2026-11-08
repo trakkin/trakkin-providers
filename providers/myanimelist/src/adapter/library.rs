@@ -76,6 +76,7 @@ impl LibraryProvider for MyAnimeListAdapter {
                 id: domain.profile_id().into(),
                 fields,
                 creatable: true,
+                append_history: false,
             }],
             lookup_namespaces: vec![NAMESPACE.into()],
             identity_namespaces: vec![NAMESPACE.into()],

@@ -3,8 +3,8 @@ use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
     library::{
-        ContentAddress, Field, Item, LibraryProvider, Observation, content_address, field,
-        item_result, value,
+        ContentAddress, Item, LibraryProvider, Observation, content_address, field, item_result,
+        value,
     },
 };
 use wiremock::{
@@ -114,6 +114,7 @@ async fn interrupted_multi_field_mutation_reports_uncertainty_without_replaying_
         panic!("missing item after mutation")
     };
     assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
+    assert!(profile.capability_profiles[0].append_history);
     let fields = &item.state.as_ref().unwrap().fields;
     assert!(
         fields
@@ -194,11 +195,7 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
             .iter()
             .find(|p| p.id == item.capability_profile)
             .unwrap();
-        let completed = Some(Field::new(field::Kind::Completed(())));
-        assert_eq!(
-            capabilities.fields.iter().any(|f| f.field == completed),
-            playable
-        );
+        assert_eq!(capabilities.append_history, playable);
     }
     assert_eq!(
         episodes.items[1].addresses,

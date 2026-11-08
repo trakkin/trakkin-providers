@@ -51,11 +51,13 @@ pub(super) struct ResolvedUser {
     pub user: ServerAccount,
     pub fields: Vec<ConfigurationField>,
     pub webhook_account: Option<u64>,
+    pub community: Option<super::community::Community>,
 }
 
 pub(super) struct ServerUsers {
     machine_identifier: String,
     signed_in_id: u64,
+    signed_in_uuid: Option<String>,
     owner_id: u64,
     owner_token: String,
     users: Vec<ServerAccount>,
@@ -209,6 +211,7 @@ impl PlexAdapter {
         Ok(ServerUsers {
             machine_identifier: identity.machine_identifier,
             signed_in_id: signed_in.id,
+            signed_in_uuid: signed_in.uuid,
             owner_id: own_id,
             owner_token: root_token,
             users,
@@ -260,6 +263,20 @@ impl PlexAdapter {
                 "Plex server identity changed during user selection.",
             ));
         }
+        let community = if selected.id == directory.owner_id
+            && self.cloud_base_url.as_ref() == "https://plex.tv"
+        {
+            directory.signed_in_uuid.and_then(|account| {
+                super::community::Community::new(
+                    account,
+                    settings.account_token.as_ref()?,
+                    client_id,
+                )
+                .ok()
+            })
+        } else {
+            None
+        };
         Ok(ResolvedUser {
             client,
             server,
@@ -269,6 +286,7 @@ impl PlexAdapter {
                 selected.id
             }),
             user: selected,
+            community,
             fields,
         })
     }

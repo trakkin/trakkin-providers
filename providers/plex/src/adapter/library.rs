@@ -42,6 +42,7 @@ impl LibraryProvider for PlexAdapter {
                 deduplicates_operations: false,
             }),
             list_events: connection.user_id.is_some(),
+            write_events: connection.community.is_some(),
             watch: connection.user_id.is_some(),
             callbacks: connection.webhook_account.is_some(),
             ..Default::default()
@@ -194,7 +195,11 @@ impl LibraryProvider for PlexAdapter {
             .map_err(source_failure)?;
         let mut results = Vec::with_capacity(writes.len());
         for write in writes {
-            results.push(super::write::write(&connection, &section, write).await);
+            results.push(if write.event.is_none() {
+                super::write::write(&connection, &section, write).await
+            } else {
+                super::community::append(&connection, &section, write).await
+            });
         }
         Ok(Writes { results })
     }

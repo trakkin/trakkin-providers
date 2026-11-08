@@ -6,12 +6,14 @@ use trakkin_provider_sdk::library::{
 pub(crate) enum Capabilities {
     Rating,
     Playback,
+    PlaybackWithHistory,
 }
 
 impl Capabilities {
     pub(crate) fn for_item(media_type: &str) -> Self {
         match media_type {
-            "movie" | "episode" | "track" => Self::Playback,
+            "movie" | "episode" => Self::PlaybackWithHistory,
+            "track" => Self::Playback,
             _ => Self::Rating,
         }
     }
@@ -29,11 +31,16 @@ impl Capabilities {
         match self {
             Self::Rating => "rating",
             Self::Playback => "playback",
+            Self::PlaybackWithHistory => "playback-with-history",
         }
     }
 
     pub(crate) fn tracks_plays(self) -> bool {
-        self == Self::Playback
+        matches!(self, Self::Playback | Self::PlaybackWithHistory)
+    }
+
+    pub(crate) fn can_append_history(self) -> bool {
+        self == Self::PlaybackWithHistory
     }
 
     pub(crate) fn profile(self) -> CapabilityProfile {
@@ -69,6 +76,7 @@ impl Capabilities {
             id: self.id().into(),
             fields,
             creatable: false,
+            append_history: self.can_append_history(),
         }
     }
 }

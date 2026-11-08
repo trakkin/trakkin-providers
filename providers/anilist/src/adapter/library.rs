@@ -115,6 +115,7 @@ impl LibraryProvider for AniListAdapter {
                     id: domain.entry_profile(private),
                     fields,
                     creatable: !private,
+                    append_history: false,
                 }
             })
             .collect();

@@ -125,6 +125,7 @@ mod tests {
                 .iter()
                 .find(|profile| profile.id == capabilities.id())
                 .unwrap();
+            assert!(!profile.append_history);
             let writable = profile
                 .fields
                 .iter()

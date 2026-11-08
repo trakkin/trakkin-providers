@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub(super) async fn write(session: &Session, domain: MediaDomain, write: Write) -> WriteResult {
-    if write.fields.is_empty() {
+    if write.event.is_some() || write.fields.is_empty() {
         return WriteResult::rejected(write.item, Failure::unsupported());
     }
     let key = write.item.clone();
