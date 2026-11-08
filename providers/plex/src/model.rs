@@ -148,7 +148,7 @@ impl PlexAccount {
     }
 }
 
-fn deserialize_section_id<'de, Deserializer>(
+pub(crate) fn deserialize_section_id<'de, Deserializer>(
     deserializer: Deserializer,
 ) -> Result<Option<String>, Deserializer::Error>
 where

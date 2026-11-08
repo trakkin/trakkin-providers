@@ -41,6 +41,7 @@ impl LibraryProvider for PlexAdapter {
                 atomic: false,
                 deduplicates_operations: false,
             }),
+            list_events: connection.user_id.is_some(),
             callbacks: connection.webhook_account.is_some(),
             ..Default::default()
         })
@@ -160,6 +161,20 @@ impl LibraryProvider for PlexAdapter {
         Ok(Items { items })
     }
 
+    async fn list_events(
+        &self,
+        source: Key,
+        cursor: Option<String>,
+        limit: u32,
+        since: Option<trakkin_provider_sdk::Timestamp>,
+        replay_cursor: Option<String>,
+    ) -> Result<EventPage> {
+        if replay_cursor.is_some() {
+            return Err(Failure::unsupported());
+        }
+        self.history(source, cursor, limit, since).await
+    }
+
     async fn callback(&self, request: CallbackRequest) -> Result<CallbackResponse> {
         self.webhook(request).await
     }
@@ -204,7 +219,7 @@ pub(super) async fn map_item(
     )
 }
 
-async fn get_native(
+pub(super) async fn get_native(
     connection: &PlexConnection,
     section: &LibrarySection,
     key: &str,

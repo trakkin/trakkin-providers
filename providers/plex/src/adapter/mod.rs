@@ -3,6 +3,7 @@ mod authentication;
 mod configuration;
 mod episode_address;
 mod errors;
+mod history;
 mod library;
 mod signals;
 mod write;
