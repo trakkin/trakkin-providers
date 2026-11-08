@@ -278,7 +278,7 @@ impl AniListClient {
         Ok(entry)
     }
 
-    async fn execute<T: DeserializeOwned>(
+    pub(crate) async fn execute<T: DeserializeOwned>(
         &self,
         operation_name: &'static str,
         query: &'static str,

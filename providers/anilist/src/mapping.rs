@@ -150,6 +150,10 @@ impl MediaDomain {
             Self::Manga => &[ProgressAxis::Chapter, ProgressAxis::Volume],
         }
     }
+
+    pub(crate) fn activity_axis(self) -> ProgressAxis {
+        self.axes()[0]
+    }
 }
 
 pub(crate) fn item(

@@ -1,4 +1,5 @@
 mod errors;
+mod history;
 mod library;
 mod write;
 

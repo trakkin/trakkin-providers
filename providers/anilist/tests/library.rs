@@ -211,6 +211,43 @@ async fn manga_advertises_chapters_and_volumes_and_writes_only_the_requested_cou
 }
 
 #[tokio::test]
+async fn history_binds_the_effective_page_size_even_when_the_first_page_is_filtered() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    let source = Key::new("anilist", "anime:20");
+    for (limit, changed) in [(10, 50), (50, 10)] {
+        for (page, kind) in [(1, "MANGA"), (2, "ANIME")] {
+            graphql("LibraryEvents")
+                .and(body_partial_json(json!({"variables":{"page":page, "limit":limit}})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":{"Page":{
+                    "pageInfo":{"hasNextPage":page == 1},
+                    "activities":[{"id":page,"userId":20,"createdAt":123,"status":"completed","media":{"id":30,"type":kind}}]
+                }}})))
+                .expect(1).mount(&server).await;
+        }
+        let first = adapter
+            .list_events(source.clone(), None, limit, None, None)
+            .await
+            .unwrap();
+        assert!(first.events.is_empty());
+        let cursor = first.cursor.unwrap();
+        assert!(
+            adapter
+                .list_events(source.clone(), Some(cursor.clone()), changed, None, None)
+                .await
+                .is_err()
+        );
+        let resumed = if limit == 50 { 100 } else { limit };
+        let second = adapter
+            .list_events(source.clone(), Some(cursor), resumed, None, None)
+            .await
+            .unwrap();
+        assert_eq!(second.events[0].id.as_deref(), Some("2"));
+        assert!(second.cursor.is_none());
+    }
+}
+
+#[tokio::test]
 async fn planning_reflects_status_and_read_only_list_changes_never_create_or_update_entries() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

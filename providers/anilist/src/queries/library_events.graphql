@@ -1,0 +1,20 @@
+query LibraryEvents($viewer: Int!, $page: Int!, $limit: Int!, $since: Int!) {
+  Page(page: $page, perPage: $limit) {
+    pageInfo {
+      hasNextPage
+    }
+    activities(userId: $viewer, type: MEDIA_LIST, createdAt_greater: $since, sort: [ID]) {
+      ... on ListActivity {
+        id
+        userId
+        status
+        progress
+        createdAt
+        media {
+          id
+          type
+        }
+      }
+    }
+  }
+}
