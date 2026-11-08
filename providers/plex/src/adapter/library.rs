@@ -42,6 +42,7 @@ impl LibraryProvider for PlexAdapter {
                 deduplicates_operations: false,
             }),
             list_events: connection.user_id.is_some(),
+            watch: connection.user_id.is_some(),
             callbacks: connection.webhook_account.is_some(),
             ..Default::default()
         })
@@ -173,6 +174,10 @@ impl LibraryProvider for PlexAdapter {
             return Err(Failure::unsupported());
         }
         self.history(source, cursor, limit, since).await
+    }
+
+    async fn watch(&self, source: Key, _: Option<String>) -> Result<SignalStream> {
+        self.signals(source).await
     }
 
     async fn callback(&self, request: CallbackRequest) -> Result<CallbackResponse> {

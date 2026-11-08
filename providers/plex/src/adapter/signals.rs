@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::Value;
 use trakkin_provider_sdk::library::*;
 
@@ -5,6 +7,66 @@ use super::{PlexAdapter, errors::source_failure};
 use crate::mapping;
 
 impl PlexAdapter {
+    pub(super) async fn signals(&self, source: Key) -> Result<SignalStream> {
+        let connection = self.connection().await?;
+        Self::resolve_source_section(&connection, &source)
+            .await
+            .map_err(source_failure)?;
+        if connection.user_id.is_none() {
+            return Err(Failure::unsupported());
+        }
+        let adapter = self.clone();
+        Ok(Box::pin(futures_util::stream::unfold(
+            (adapter, source, None),
+            |(adapter, source, last)| async move {
+                let mut last = last;
+                loop {
+                    if last.is_some() {
+                        tokio::time::sleep(Duration::from_secs(45)).await;
+                    }
+                    let since = trakkin_provider_sdk::Timestamp {
+                        seconds: trakkin_provider_sdk::common::now_milliseconds()
+                            .div_euclid(1000)
+                            .saturating_sub(120),
+                        nanos: 0,
+                    };
+                    match adapter
+                        .history(source.clone(), None, 100, Some(since))
+                        .await
+                    {
+                        Ok(page) => {
+                            let newest = page
+                                .events
+                                .last()
+                                .and_then(|event| event.id.as_ref())
+                                .cloned()
+                                .unwrap_or_default();
+                            if last.as_ref() == Some(&newest) {
+                                continue;
+                            }
+                            let signal = Signal {
+                                source: Some(source.clone()),
+                                items: page
+                                    .events
+                                    .iter()
+                                    .filter_map(|event| event.item.clone())
+                                    .collect::<std::collections::BTreeSet<_>>()
+                                    .into_iter()
+                                    .collect(),
+                                events: page.events,
+                                rescan: last.is_none() || page.cursor.is_some(),
+                                cursor: None,
+                            };
+                            last = Some(newest);
+                            return Some((Ok(signal), (adapter, source, last)));
+                        }
+                        Err(error) => return Some((Err(error), (adapter, source, last))),
+                    }
+                }
+            },
+        )))
+    }
+
     pub(super) async fn webhook(&self, request: CallbackRequest) -> Result<CallbackResponse> {
         let response = |status| CallbackResponse {
             status,
