@@ -275,6 +275,53 @@ impl Community {
     }
 }
 
+pub(super) async fn get_event(
+    connection: &PlexConnection,
+    section: &LibrarySection,
+    item: String,
+    native_id: String,
+) -> Result<Event> {
+    let community = connection
+        .community
+        .as_ref()
+        .ok_or_else(Failure::unsupported)?;
+    let id = native_id
+        .strip_prefix("community:")
+        .ok_or_else(Failure::unsupported)?;
+    let native = get_native(connection, section, &item)
+        .await?
+        .ok_or_else(Failure::unsupported)?;
+    let media = native
+        .guid
+        .as_deref()
+        .and_then(cloud_key)
+        .ok_or_else(Failure::unsupported)?;
+    let seconds = community
+        .activities(media)
+        .await?
+        .get(id)
+        .copied()
+        .ok_or_else(|| {
+            Failure::new(
+                FailureKind::Unavailable,
+                "Plex did not return the requested activity",
+            )
+        })?;
+    Ok(Event {
+        id: Some(native_id),
+        item: Some(item),
+        references: vec![],
+        kind: EventKind::Completed as i32,
+        time: Some(Moment {
+            kind: Some(moment::Kind::Instant(trakkin_provider_sdk::Timestamp {
+                seconds,
+                nanos: 0,
+            })),
+        }),
+        progress: None,
+    })
+}
+
 pub(super) async fn append(
     connection: &PlexConnection,
     section: &LibrarySection,

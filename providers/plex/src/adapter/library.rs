@@ -163,6 +163,14 @@ impl LibraryProvider for PlexAdapter {
         Ok(Items { items })
     }
 
+    async fn get_event(&self, source: Key, item: String, native_id: String) -> Result<Event> {
+        let connection = self.connection().await?;
+        let section = Self::resolve_source_section(&connection, &source)
+            .await
+            .map_err(source_failure)?;
+        super::community::get_event(&connection, &section, item, native_id).await
+    }
+
     async fn list_events(
         &self,
         source: Key,
