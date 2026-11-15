@@ -309,6 +309,20 @@ impl Session {
         }
     }
 
+    pub async fn remove_entry(&self, domain: Domain, id: u32) -> Result<()> {
+        let (_, auth) = self.authorization().await?;
+        let request = self
+            .client
+            .http
+            .delete(format!("{}/my_list_status", self.url(domain, id)))
+            .bearer_auth(auth.access_token);
+        let response = self.client.send(request).await?;
+        if !response.status().is_success() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(())
+    }
+
     pub async fn save(&self, domain: Domain, id: u32, fields: &[(&str, String)]) -> Result<Save> {
         let (revision, auth) = self.authorization().await?;
         let request = self

@@ -12,7 +12,9 @@ pub(super) async fn execute(
     domain: Domain,
     write: &mut Write,
 ) -> Result<WriteResult> {
-    if write.event.is_some() || write.fields.is_empty() {
+    if write.event.is_some()
+        || (write.fields.is_empty() != (write.operation() == Operation::Remove))
+    {
         return Err(Failure::unsupported());
     }
     let id = item_id(&write.item)?;
@@ -28,6 +30,25 @@ pub(super) async fn execute(
         let expected = retry_revision.as_ref().or(write.expected_revision.as_ref());
         if expected.is_some() && expected != state.revision.as_ref() {
             return Ok(WriteResult::conflicted(before));
+        }
+        if write.operation() == Operation::Remove {
+            if !state.tracked {
+                return Ok(WriteResult::unchanged(before));
+            }
+            if expected.is_none() {
+                return Err(Failure::invalid(
+                    "Removal requires the current entry revision",
+                ));
+            }
+            if let Err(error) = session.remove_entry(domain, id).await {
+                return Ok(WriteResult::uncertain(write.item.clone(), error.into()));
+            }
+            return Ok(match session.media(domain, id).await {
+                Ok(Some(media)) if media.my_list_status.is_none() => {
+                    confirm(write, mapping::item(domain, &media, None))
+                }
+                _ => WriteResult::uncertain(write.item.clone(), Error::InvalidResponse.into()),
+            });
         }
         if state.tracked && write.operation() == Operation::Create {
             return Ok(WriteResult::conflicted(before));

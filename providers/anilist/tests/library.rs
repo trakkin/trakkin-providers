@@ -510,3 +510,48 @@ async fn open(server: &MockServer) -> AniListAdapter {
         .unwrap();
     adapter
 }
+
+#[tokio::test]
+async fn removal_targets_the_verified_list_entry_and_checks_membership() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    let source = Key::new("anilist", "anime:20");
+    graphql("ResolveMedia").respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        "data":{"Media":{"id":30,"type":"ANIME","mediaListEntry":{"id":19,"userId":20,"mediaId":30,"private":false,"status":"CURRENT"}}}
+    }))).up_to_n_times(2).expect(2).mount(&server).await;
+    graphql("RemoveEntry")
+        .and(variables(json!({"id":19})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data":{"DeleteMediaListEntry":{"deleted":true}}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    graphql("ResolveMedia")
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data":{"Media":{"id":30,"type":"ANIME","mediaListEntry":null}}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut write = Write {
+        item: "30".into(),
+        operation: trakkin_provider_sdk::library::Operation::Remove as i32,
+        expected_revision: Some("stale".into()),
+        ..Default::default()
+    };
+    let mut result = adapter
+        .write(source.clone(), vec![write.clone()])
+        .await
+        .unwrap();
+    let Some(write_result::Outcome::Conflicted(current)) = result.results.remove(0).outcome else {
+        panic!("Expected conflict")
+    };
+    write.expected_revision = current.state.unwrap().revision;
+    let mut result = adapter.write(source, vec![write]).await.unwrap();
+    let Some(write_result::Outcome::Applied(removed)) = result.results.remove(0).outcome else {
+        panic!("Expected removal")
+    };
+    assert!(!removed.state.unwrap().tracked);
+}

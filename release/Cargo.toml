@@ -19,7 +19,7 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 serde_json = "1.0.151"
 tempfile = "3.27.0"
 toml = "1.1.2"
-trakkin-provider-release = { git = "https://github.com/trakkin/trakkin.git", rev = "b620b03828cc8d30639c7c76fe19416106485bf0" }
+trakkin-provider-release = { git = "https://github.com/trakkin/trakkin.git", rev = "22ee781b19e0a03a7a3a7c12f297b5a8bff33840" }
 
 [workspace]
 

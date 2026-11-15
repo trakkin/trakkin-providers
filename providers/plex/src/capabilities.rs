@@ -75,6 +75,7 @@ impl Capabilities {
         CapabilityProfile {
             id: self.id().into(),
             fields,
+            removable: false,
             creatable: false,
             append_history: self.can_append_history(),
         }

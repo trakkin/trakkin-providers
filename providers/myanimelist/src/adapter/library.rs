@@ -75,6 +75,7 @@ impl LibraryProvider for MyAnimeListAdapter {
             capability_profiles: vec![CapabilityProfile {
                 id: domain.profile_id().into(),
                 fields,
+                removable: true,
                 creatable: true,
                 append_history: false,
             }],

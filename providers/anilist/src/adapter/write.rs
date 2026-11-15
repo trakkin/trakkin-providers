@@ -10,7 +10,9 @@ use crate::{
 };
 
 pub(super) async fn write(session: &Session, domain: MediaDomain, write: Write) -> WriteResult {
-    if write.event.is_some() || write.fields.is_empty() {
+    if write.event.is_some()
+        || (write.fields.is_empty() != (write.operation() == Operation::Remove))
+    {
         return WriteResult::rejected(write.item, Failure::unsupported());
     }
     let key = write.item.clone();
@@ -35,6 +37,34 @@ async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result
         && Some(revision) != state.revision.as_ref()
     {
         return Ok(WriteResult::conflicted(before));
+    }
+    if write.operation() == Operation::Remove {
+        let Some(entry) = entry else {
+            return Ok(WriteResult::unchanged(before));
+        };
+        if write.expected_revision.is_none() || entry.private == Some(true) {
+            return Err(Failure::unsupported());
+        }
+        if let Err(error) = session.client.remove_entry(entry.id).await {
+            return Ok(WriteResult::uncertain(write.item, native_failure(error)));
+        }
+        return Ok(
+            match session.client.resolve_media(session.viewer.id, id).await {
+                Ok(Some((media, None)))
+                    if media.id == id
+                        && media.media_type.as_deref() == Some(domain.native_type()) =>
+                {
+                    WriteResult::applied(mapping::item(domain, &media, None))
+                }
+                _ => WriteResult::uncertain(
+                    write.item,
+                    Failure::new(
+                        FailureKind::InvalidData,
+                        "AniList did not confirm entry removal",
+                    ),
+                ),
+            },
+        );
     }
     if entry.is_some() && write.operation() == Operation::Create {
         return Ok(WriteResult::conflicted(before));

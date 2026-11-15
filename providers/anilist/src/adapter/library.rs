@@ -114,6 +114,7 @@ impl LibraryProvider for AniListAdapter {
                 CapabilityProfile {
                     id: domain.entry_profile(private),
                     fields,
+                    removable: !private,
                     creatable: !private,
                     append_history: false,
                 }

@@ -104,6 +104,7 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     let profile = adapter.describe(source.clone()).await.unwrap();
     assert_eq!(profile.lookup_namespaces, ["net.myanimelist"]);
     assert_eq!(profile.identity_namespaces, ["net.myanimelist"]);
+    assert!(!profile.list_events && !profile.write_events);
     assert_eq!(profile.maximum_writes, 1);
     let [capabilities] = profile.capability_profiles.as_slice() else {
         panic!("expected one list profile")
@@ -636,4 +637,41 @@ async fn unconfirmed_writes_are_uncertain() {
             Outcome::Uncertain(_)
         ));
     }
+}
+
+#[tokio::test]
+async fn removal_requires_matching_revision_and_untracked_readback() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/anime/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"id":7,"title":"Series","my_list_status":{"status":"watching","score":8}}),
+        ))
+        .up_to_n_times(2)
+        .expect(2)
+        .mount(&server)
+        .await;
+    media(&server, "anime", 7, json!({"id":7,"title":"Series"})).await;
+    Mock::given(method("DELETE"))
+        .and(path("/v2/anime/7/my_list_status"))
+        .and(header("authorization", "Bearer test"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut request = Write {
+        item: "7".into(),
+        operation: library::Operation::Remove as i32,
+        expected_revision: Some("stale".into()),
+        ..Default::default()
+    };
+    let Outcome::Conflicted(current) = write(&adapter, "anime", request.clone()).await else {
+        panic!("Expected the current revision")
+    };
+    request.expected_revision = current.state.unwrap().revision;
+    let Outcome::Applied(removed) = write(&adapter, "anime", request).await else {
+        panic!("Expected removal")
+    };
+    assert!(!removed.state.unwrap().tracked);
 }

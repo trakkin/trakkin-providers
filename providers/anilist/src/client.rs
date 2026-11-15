@@ -259,6 +259,20 @@ impl AniListClient {
         Ok((entries, next))
     }
 
+    pub async fn remove_entry(&self, id: u32) -> Result<(), AniListError> {
+        let data: Value = self
+            .execute(
+                "RemoveEntry",
+                include_str!("queries/remove_entry.graphql"),
+                &json!({"id":id}),
+            )
+            .await?;
+        if data["DeleteMediaListEntry"]["deleted"] != true {
+            return Err(AniListError::InvalidResponse);
+        }
+        Ok(())
+    }
+
     pub async fn save_state(
         &self,
         viewer_id: u32,
