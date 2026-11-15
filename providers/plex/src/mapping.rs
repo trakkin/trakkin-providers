@@ -18,6 +18,9 @@ pub const IMDB_REFERENCE_NAMESPACE: &str = "com.imdb";
 pub const TMDB_REFERENCE_NAMESPACE: &str = "org.themoviedb";
 pub const TVDB_REFERENCE_NAMESPACE: &str = "com.thetvdb";
 pub const MUSICBRAINZ_REFERENCE_NAMESPACE: &str = "org.musicbrainz";
+pub const ANIDB_REFERENCE_NAMESPACE: &str = "net.anidb";
+
+const HAMA_AGENT: &str = "com.plexapp.agents.hama";
 
 pub fn key(value: impl Into<String>) -> Key {
     Key {
@@ -141,7 +144,10 @@ fn alternates(item: &MediaItem, ordered: Option<ContentAddress>) -> Vec<ContentA
             precedence(namespace, &item.media_type),
         )
     });
-    let mut alternates = ordered.into_iter().collect::<Vec<_>>();
+    let mut alternates = ordered
+        .into_iter()
+        .chain(hama_episode(item))
+        .collect::<Vec<_>>();
     for address in references.into_iter().map(ContentAddress::reference) {
         if !alternates.contains(&address) {
             alternates.push(address);
@@ -236,6 +242,7 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
             TVDB_REFERENCE_NAMESPACE.to_owned(),
             format!("series/{}", legacy_id(identifier)?),
         ),
+        HAMA_AGENT => hama(identifier, media_type)?,
         _ if reverse_dns_guid_scheme(&scheme) => {
             match scheme.as_str() {
                 TMDB_REFERENCE_NAMESPACE | TVDB_REFERENCE_NAMESPACE => {
@@ -271,6 +278,61 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
     };
     let reference = format!("{namespace}://{value}");
     NativeRef::is_valid(&reference).then_some(reference)
+}
+
+fn hama(identifier: &str, media_type: &str) -> Option<(String, String)> {
+    let identifier = identifier.split_once('?').map_or(identifier, |(id, _)| id);
+    let (source, id) = identifier.split_once('-')?;
+    match source {
+        "anidb" if matches!(media_type, "show" | "movie") => Some((
+            ANIDB_REFERENCE_NAMESPACE.to_owned(),
+            format!("anime/{}", numeric_identifier(id)?),
+        )),
+        "tvdb" | "tvdb2" | "tvdb3" | "tvdb4" | "tvdb5" if media_type == "show" => Some((
+            TVDB_REFERENCE_NAMESPACE.to_owned(),
+            format!("series/{}", numeric_identifier(id)?),
+        )),
+        "tmdb" => Some((
+            TMDB_REFERENCE_NAMESPACE.to_owned(),
+            format!(
+                "{}/{}",
+                video_resource(media_type, "tv")?,
+                numeric_identifier(id)?
+            ),
+        )),
+        "imdb" => Some((
+            IMDB_REFERENCE_NAMESPACE.to_owned(),
+            format!("{}/{}", imdb_resource(id)?, id),
+        )),
+        _ => None,
+    }
+}
+
+fn hama_episode(item: &MediaItem) -> Option<ContentAddress> {
+    if item.media_type != "episode" {
+        return None;
+    }
+    let path = item
+        .guid
+        .as_deref()?
+        .strip_prefix(HAMA_AGENT)?
+        .strip_prefix("://anidb-")?;
+    let mut parts = path
+        .split_once('?')
+        .map_or(path, |(path, _)| path)
+        .split('/');
+    let anime = numeric_identifier(parts.next()?)?;
+    let target = match number(parts.next()?)? {
+        1 => "episode",
+        0 => "special",
+        _ => return None,
+    };
+    let episode = numeric_identifier(parts.next()?)?;
+    parts.next().is_none().then(|| {
+        ContentAddress::selection(format!(
+            "{ANIDB_REFERENCE_NAMESPACE}://anime/{anime} :: {target}({target}={episode})"
+        ))
+    })
 }
 
 fn legacy_id(identifier: &str) -> Option<u64> {
@@ -428,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn identifiers_rank_by_precedence_with_plex_last() {
+    fn the_primary_agent_ranks_first_and_plex_last() {
         let ids = [
             "tvdb://7",
             "imdb://tt0012345",
@@ -445,6 +507,28 @@ mod tests {
                 "tv.plex://movie/abc",
             ]
         );
+        assert_eq!(
+            locations(&media(
+                "movie",
+                "com.plexapp.agents.hama://anidb-5?lang=en",
+                &ids
+            ))[0],
+            "net.anidb://anime/5"
+        );
+    }
+
+    #[test]
+    fn hama_episodes_select_anidb_episodes_and_specials() {
+        let episode = |guid: &str| locations(&media("episode", guid, &[]));
+        assert_eq!(
+            episode("com.plexapp.agents.hama://anidb-5/1/4?lang=en"),
+            ["net.anidb://anime/5 :: episode(episode=4)"]
+        );
+        assert_eq!(
+            episode("com.plexapp.agents.hama://anidb-5/0/2"),
+            ["net.anidb://anime/5 :: special(special=2)"]
+        );
+        assert!(episode("com.plexapp.agents.hama://anidb-5/2/1").is_empty());
     }
 
     #[test]
