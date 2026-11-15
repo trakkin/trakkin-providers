@@ -6,11 +6,18 @@ use trakkin_provider_sdk::library::ContentAddress;
 
 use super::{PlexConnection, library::valid_key};
 use crate::{
-    mapping::{self, TMDB_REFERENCE_NAMESPACE, TVDB_REFERENCE_NAMESPACE, numeric_identifier},
+    mapping::{
+        self, TMDB_REFERENCE_NAMESPACE, TVDB_REFERENCE_NAMESPACE, number, numeric_identifier,
+    },
     model::{LibrarySection, MediaItem},
 };
 
-const SERIES_AGENT: &str = "tv.plex.agents.series";
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Agent {
+    Series,
+    LegacyTmdb,
+    LegacyTvdb,
+}
 
 #[derive(Clone, Copy)]
 enum Order {
@@ -21,6 +28,7 @@ enum Order {
 }
 
 struct Coordinates {
+    show: Option<u64>,
     season: u64,
     episode: u64,
 }
@@ -33,6 +41,7 @@ struct BoundShow {
 
 #[derive(Default)]
 pub(super) struct SeriesAddresses {
+    agent: Option<Agent>,
     section: String,
     shows: BTreeMap<String, BoundShow>,
 }
@@ -55,6 +64,92 @@ struct Show {
 enum Preference<'a> {
     Inherit,
     Explicit(&'a str),
+}
+
+impl Agent {
+    fn for_section(section: &LibrarySection) -> Option<Self> {
+        match (section.media_type.as_str(), section.agent.as_deref()?) {
+            ("show", "tv.plex.agents.series") => Some(Self::Series),
+            ("show", "com.plexapp.agents.themoviedb") => Some(Self::LegacyTmdb),
+            ("show", "com.plexapp.agents.thetvdb") => Some(Self::LegacyTvdb),
+            _ => None,
+        }
+    }
+
+    fn legacy_path(self, item: &MediaItem) -> Option<&str> {
+        let scheme = match self {
+            Self::Series => return None,
+            Self::LegacyTmdb => "com.plexapp.agents.themoviedb://",
+            Self::LegacyTvdb => "com.plexapp.agents.thetvdb://",
+        };
+        let path = item.guid.as_deref()?.strip_prefix(scheme)?;
+        Some(path.split_once('?').map_or(path, |(path, _)| path))
+    }
+
+    fn episode(self, item: &MediaItem) -> Option<Coordinates> {
+        if item.media_type != "episode" {
+            return None;
+        }
+        if self == Self::Series {
+            plex_guid(item, "plex://episode/")?;
+            return Some(Coordinates {
+                show: None,
+                season: u64::try_from(item.parent_index?).ok()?,
+                episode: u64::try_from(item.index?).ok()?,
+            });
+        }
+        let mut parts = self.legacy_path(item)?.split('/');
+        let show = numeric_identifier(parts.next()?)?;
+        let season = number(parts.next()?)?;
+        let episode = number(parts.next()?)?;
+        if parts.next().is_some()
+            || !agrees(item.parent_index, season)
+            || !agrees(item.index, episode)
+        {
+            return None;
+        }
+        Some(Coordinates {
+            show: Some(show),
+            season,
+            episode,
+        })
+    }
+
+    fn bind(self, show: Show, section_order: Option<&str>) -> Option<BoundShow> {
+        let native = &show.native;
+        let (id, order) = match self {
+            Self::LegacyTmdb => (
+                numeric_identifier(self.legacy_path(native)?)?,
+                Order::TmdbAired,
+            ),
+            Self::LegacyTvdb => (
+                numeric_identifier(self.legacy_path(native)?)?,
+                Order::TvdbAired,
+            ),
+            Self::Series => {
+                plex_guid(native, "plex://show/")?;
+                let selected = match show.series_preference()? {
+                    Preference::Inherit => section_order?,
+                    Preference::Explicit(value) => value,
+                };
+                let order = match (selected, show.order_source(selected)?) {
+                    ("tmdbAiring", None | Some("tmdb")) => Order::TmdbAired,
+                    ("aired" | "tvdbAiring", Some("tvdb")) => Order::TvdbAired,
+                    ("dvd" | "tvdbDvd", Some("tvdb")) => Order::TvdbDvd,
+                    ("absolute" | "tvdbAbsolute", Some("tvdb")) => Order::TvdbAbsolute,
+                    _ => return None,
+                };
+                let mut matching = order.series_ids(native);
+                let id = matching.next()?;
+                matching.all(|other| other == id).then_some((id, order))?
+            }
+        };
+        Some(BoundShow {
+            guid: show.native.guid?,
+            id,
+            order,
+        })
+    }
 }
 
 impl Order {
@@ -99,20 +194,20 @@ impl SeriesAddresses {
         section: &LibrarySection,
         items: impl IntoIterator<Item = &'a MediaItem>,
     ) -> Self {
-        if section.media_type != "show" || section.agent.as_deref() != Some(SERIES_AGENT) {
+        let Some(agent) = Agent::for_section(section) else {
             return Self::default();
-        }
+        };
         let keys: Vec<_> = items
             .into_iter()
             .filter_map(|item| {
                 if item.library_section_id.as_deref()? != section.key {
                     return None;
                 }
-                let key = if item.media_type == "show" {
+                let key = if agent == Agent::Series && item.media_type == "show" {
                     plex_guid(item, "plex://show/")?;
                     item.rating_key.as_str()
                 } else {
-                    coordinates(item)?;
+                    agent.episode(item)?;
                     item.grandparent_rating_key.as_deref()?
                 };
                 (key.len() <= 64 && valid_key(key)).then_some(key)
@@ -121,12 +216,16 @@ impl SeriesAddresses {
             .into_iter()
             .collect();
         let mut shows = BTreeMap::new();
+        let mut query = vec![("includeGuids", "1")];
+        if agent == Agent::Series {
+            query.push(("includePreferences", "1"));
+        }
         for keys in keys.chunks(32) {
             let Ok(page) = connection
                 .client
                 .get_container_with_query::<ShowPage>(
                     &format!("/library/metadata/{}", keys.join(",")),
-                    &[("includeGuids", "1"), ("includePreferences", "1")],
+                    &query,
                 )
                 .await
             else {
@@ -145,10 +244,11 @@ impl SeriesAddresses {
                 }
             }
         }
-        let prefs = if shows
-            .values()
-            .flatten()
-            .any(|show| matches!(show.series_preference(), Some(Preference::Inherit)))
+        let prefs = if agent == Agent::Series
+            && shows
+                .values()
+                .flatten()
+                .any(|show| matches!(show.series_preference(), Some(Preference::Inherit)))
             && valid_key(&section.key)
         {
             connection
@@ -166,10 +266,11 @@ impl SeriesAddresses {
             }
         });
         Self {
+            agent: Some(agent),
             section: section.key.clone(),
             shows: shows
                 .into_iter()
-                .filter_map(|(key, show)| Some((key, show?.bind(section_order)?)))
+                .filter_map(|(key, show)| Some((key, agent.bind(show?, section_order)?)))
                 .collect(),
         }
     }
@@ -178,7 +279,8 @@ impl SeriesAddresses {
         if item.library_section_id.as_deref()? != self.section {
             return None;
         }
-        if item.media_type == "show" {
+        let agent = self.agent?;
+        if agent == Agent::Series && item.media_type == "show" {
             let show = self.shows.get(&item.rating_key)?;
             if item.guid.as_ref()? != &show.guid
                 || show.order.series_ids(item).any(|id| id != show.id)
@@ -187,12 +289,13 @@ impl SeriesAddresses {
             }
             return Some(ContentAddress::reference(show.order.reference(show.id)));
         }
-        let coordinates = coordinates(item)?;
+        let coordinates = agent.episode(item)?;
         let show = self.shows.get(item.grandparent_rating_key.as_ref()?)?;
         if item
             .grandparent_guid
             .as_ref()
             .is_some_and(|guid| guid != &show.guid)
+            || coordinates.show.is_some_and(|id| id != show.id)
         {
             return None;
         }
@@ -203,31 +306,6 @@ impl SeriesAddresses {
 }
 
 impl Show {
-    fn bind(self, section_order: Option<&str>) -> Option<BoundShow> {
-        plex_guid(&self.native, "plex://show/")?;
-        let selected = match self.series_preference()? {
-            Preference::Inherit => section_order?,
-            Preference::Explicit(value) => value,
-        };
-        let order = match (selected, self.order_source(selected)?) {
-            ("tmdbAiring", None | Some("tmdb")) => Order::TmdbAired,
-            ("aired" | "tvdbAiring", Some("tvdb")) => Order::TvdbAired,
-            ("dvd" | "tvdbDvd", Some("tvdb")) => Order::TvdbDvd,
-            ("absolute" | "tvdbAbsolute", Some("tvdb")) => Order::TvdbAbsolute,
-            _ => return None,
-        };
-        let id = {
-            let mut matching = order.series_ids(&self.native);
-            let id = matching.next()?;
-            matching.all(|other| other == id).then_some(id)?
-        };
-        Some(BoundShow {
-            id,
-            order,
-            guid: self.native.guid?,
-        })
-    }
-
     fn series_preference(&self) -> Option<Preference<'_>> {
         let direct = self.agent_fields.get("showOrdering");
         let setting = match self.agent_fields.get("Preferences") {
@@ -270,17 +348,6 @@ impl<'a> Preference<'a> {
     }
 }
 
-fn coordinates(item: &MediaItem) -> Option<Coordinates> {
-    if item.media_type != "episode" {
-        return None;
-    }
-    plex_guid(item, "plex://episode/")?;
-    Some(Coordinates {
-        season: u64::try_from(item.parent_index?).ok()?,
-        episode: u64::try_from(item.index?).ok()?,
-    })
-}
-
 fn preference_value(prefs: &Value) -> Result<Option<&Value>, ()> {
     let Some(settings) = prefs.as_object().ok_or(())?.get("Setting") else {
         return Ok(None);
@@ -302,4 +369,8 @@ fn preference_value(prefs: &Value) -> Result<Option<&Value>, ()> {
 fn plex_guid<'a>(item: &'a MediaItem, scheme: &str) -> Option<&'a str> {
     let key = item.guid.as_deref()?.strip_prefix(scheme)?;
     valid_key(key).then_some(key)
+}
+
+fn agrees(index: Option<i64>, expected: u64) -> bool {
+    index.is_none_or(|index| u64::try_from(index) == Ok(expected))
 }

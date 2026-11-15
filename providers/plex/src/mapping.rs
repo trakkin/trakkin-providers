@@ -224,6 +224,18 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
             MUSICBRAINZ_REFERENCE_NAMESPACE.to_owned(),
             format!("{}/{}", musicbrainz_resource(media_type)?, identifier),
         ),
+        "com.plexapp.agents.themoviedb" if matches!(media_type, "show" | "movie") => (
+            TMDB_REFERENCE_NAMESPACE.to_owned(),
+            format!(
+                "{}/{}",
+                video_resource(media_type, "tv")?,
+                legacy_id(identifier)?
+            ),
+        ),
+        "com.plexapp.agents.thetvdb" if media_type == "show" => (
+            TVDB_REFERENCE_NAMESPACE.to_owned(),
+            format!("series/{}", legacy_id(identifier)?),
+        ),
         _ if reverse_dns_guid_scheme(&scheme) => {
             match scheme.as_str() {
                 TMDB_REFERENCE_NAMESPACE | TVDB_REFERENCE_NAMESPACE => {
@@ -261,9 +273,17 @@ pub fn mapping_unit(guid: &str, media_type: &str) -> Option<String> {
     NativeRef::is_valid(&reference).then_some(reference)
 }
 
+fn legacy_id(identifier: &str) -> Option<u64> {
+    numeric_identifier(identifier.split_once('?').map_or(identifier, |(id, _)| id))
+}
+
+pub(crate) fn number(text: &str) -> Option<u64> {
+    let value: u64 = text.parse().ok()?;
+    (value.to_string() == text).then_some(value)
+}
+
 pub(crate) fn numeric_identifier(text: &str) -> Option<u64> {
-    let id: u64 = text.parse().ok()?;
-    (id > 0 && id.to_string() == text).then_some(id)
+    number(text).filter(|id| *id > 0)
 }
 
 fn imdb_resource(identifier: &str) -> Option<&'static str> {

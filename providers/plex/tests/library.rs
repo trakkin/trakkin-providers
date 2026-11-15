@@ -262,6 +262,7 @@ async fn plex_series_uses_the_effective_tmdb_order_and_batches_show_evidence() {
         &["tmdb://47", "tmdb://48"],
     );
     let (shows, episodes) = read_addresses(
+        "tv.plex.agents.series",
         vec![inherited, explicit, tvdb, omitted, group, ambiguous],
         ["11", "11", "12", "13", "14", "15", "16"]
             .into_iter()
@@ -356,6 +357,7 @@ async fn series_orders_inherit_or_override_and_only_use_the_advertised_numbering
         })
         .collect::<Vec<_>>();
     let (shows, episodes) = read_addresses(
+        "tv.plex.agents.series",
         shows,
         (0..count)
             .map(|i| {
@@ -408,7 +410,13 @@ async fn episode_coordinates_require_the_same_series_when_the_parent_guid_is_pre
     matching["grandparentGuid"] = json!("plex://show/current");
     let mut stale = episode("22", "11", "plex://episode/two", 2);
     stale["grandparentGuid"] = json!("plex://show/previous");
-    let (_, episodes) = read_addresses(vec![series], vec![matching, stale], None).await;
+    let (_, episodes) = read_addresses(
+        "tv.plex.agents.series",
+        vec![series],
+        vec![matching, stale],
+        None,
+    )
+    .await;
     assert_eq!(
         public_selections(&episodes[0]),
         ["org.themoviedb://tv/42 :: episode(season=2, episode=1)"]
@@ -427,6 +435,7 @@ async fn contradictory_preferences_do_not_establish_identity_or_coordinates() {
     series["Preferences"] = json!({"Setting":[{"id":"showOrdering","value":"aired"}]});
     series["SeasonType"] = json!([{"id":"aired","source":"tvdb"}]);
     let (shows, episodes) = read_addresses(
+        "tv.plex.agents.series",
         vec![series],
         vec![episode("21", "11", "plex://episode/one", 5)],
         None,
@@ -448,12 +457,14 @@ async fn losing_readable_order_evidence_preserves_the_item_but_changes_its_revis
     let shows = vec![show("11", "plex://show/one", Some(""), &["tmdb://42"])];
     let episodes = vec![episode("21", "11", "plex://episode/one", 5)];
     let (confirmed_shows, confirmed) = read_addresses(
+        "tv.plex.agents.series",
         shows.clone(),
         episodes.clone(),
         Some(json!([{"id":"showOrdering","value":"tmdbAiring"}])),
     )
     .await;
-    let (unknown_shows, unknown) = read_addresses(shows, episodes, None).await;
+    let (unknown_shows, unknown) =
+        read_addresses("tv.plex.agents.series", shows, episodes, None).await;
     assert_eq!(confirmed_shows, unknown_shows);
     assert_eq!(public_selections(&confirmed[0]).len(), 1);
     assert!(public_selections(&unknown[0]).is_empty());
@@ -465,6 +476,80 @@ async fn losing_readable_order_evidence_preserves_the_item_but_changes_its_revis
 }
 
 #[tokio::test]
+async fn legacy_agents_use_the_guid_basis_and_only_supported_orders() {
+    let (shows, episodes) = read_addresses(
+        "com.plexapp.agents.themoviedb",
+        vec![show(
+            "11",
+            "com.plexapp.agents.themoviedb://764?lang=en",
+            None,
+            &[],
+        )],
+        vec![
+            episode(
+                "21",
+                "11",
+                "com.plexapp.agents.themoviedb://764/2/5?lang=en",
+                5,
+            ),
+            episode(
+                "22",
+                "11",
+                "com.plexapp.agents.themoviedb://764/2/6?lang=en",
+                5,
+            ),
+            episode(
+                "23",
+                "11",
+                "com.plexapp.agents.themoviedb://777/2/5?lang=en",
+                5,
+            ),
+            episode("24", "11", "plex://episode/modern", 5),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(alternates(&shows[0]), ["org.themoviedb://tv/764"]);
+    assert_eq!(
+        public_selections(&episodes[0]),
+        ["org.themoviedb://tv/764 :: episode(season=2, episode=5)"]
+    );
+    assert!(
+        episodes[1..]
+            .iter()
+            .all(|item| public_selections(item).is_empty())
+    );
+
+    let mut legacy = show(
+        "11",
+        "com.plexapp.agents.thetvdb://121361?lang=en",
+        None,
+        &["tmdb://764"],
+    );
+    legacy["showOrdering"] = json!({"payload":"dvd"});
+    let (shows, episodes) = read_addresses(
+        "com.plexapp.agents.thetvdb",
+        vec![legacy],
+        vec![episode(
+            "21",
+            "11",
+            "com.plexapp.agents.thetvdb://121361/2/5?lang=en",
+            5,
+        )],
+        None,
+    )
+    .await;
+    assert_eq!(
+        alternates(&shows[0]),
+        ["com.thetvdb://series/121361", "org.themoviedb://tv/764"]
+    );
+    assert_eq!(
+        public_selections(&episodes[0]),
+        ["com.thetvdb://series/121361 :: episode(order=official, season=2, episode=5)"]
+    );
+}
+
+#[tokio::test]
 async fn tmdb_video_coordinates_preserve_season_zero_and_unknown_completion() {
     let mut first = episode("21", "11", "plex://episode/first", 1);
     first["parentIndex"] = json!(1);
@@ -472,6 +557,7 @@ async fn tmdb_video_coordinates_preserve_season_zero_and_unknown_completion() {
     let mut special = episode("22", "11", "plex://episode/special", 1);
     special["parentIndex"] = json!(0);
     let (_, items) = read_addresses(
+        "tv.plex.agents.series",
         vec![show(
             "11",
             "plex://show/example",
@@ -543,6 +629,7 @@ fn public_selections(item: &Item) -> Vec<&str> {
 }
 
 async fn read_addresses(
+    agent: &str,
     shows: Vec<serde_json::Value>,
     episodes: Vec<serde_json::Value>,
     library_settings: Option<serde_json::Value>,
@@ -558,20 +645,24 @@ async fn read_addresses(
             .mount(&server)
             .await;
     }
+    let refresh_shows = agent == "tv.plex.agents.series";
     let mut show_keys = shows
         .iter()
         .map(|show| show["ratingKey"].as_str().unwrap())
         .collect::<Vec<_>>();
     show_keys.sort_unstable();
     let show_keys = show_keys.join(",");
-    Mock::given(method("GET"))
+    let mut metadata = Mock::given(method("GET"))
         .and(path(format!("/library/metadata/{show_keys}")))
-        .and(query_param("includeGuids", "1"))
-        .and(query_param("includePreferences", "1"))
+        .and(query_param("includeGuids", "1"));
+    if refresh_shows {
+        metadata = metadata.and(query_param("includePreferences", "1"));
+    }
+    metadata
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"MediaContainer":{"Metadata":shows}})),
         )
-        .expect(3)
+        .expect(if refresh_shows { 3 } else { 2 })
         .mount(&server)
         .await;
     if let Some(settings) = library_settings {
@@ -585,7 +676,10 @@ async fn read_addresses(
             .mount(&server)
             .await;
     }
-    for item in episodes.iter().chain(&shows) {
+    for item in episodes
+        .iter()
+        .chain(shows.iter().filter(|_| refresh_shows))
+    {
         Mock::given(method("GET"))
             .and(path(format!(
                 "/library/metadata/{}",
@@ -600,7 +694,7 @@ async fn read_addresses(
     }
     let adapter = open(
         &server,
-        json!({"key":"1","title":"Shows","type":"show","agent":"tv.plex.agents.series"}),
+        json!({"key":"1","title":"Shows","type":"show","agent":agent}),
     )
     .await;
     let source = Key::new("plex", "library:1");
@@ -613,7 +707,11 @@ async fn read_addresses(
         .list_items(source.clone(), seasons.cursor, 50)
         .await
         .unwrap();
-    let expected = scanned.items.iter().chain(&shows.items).collect::<Vec<_>>();
+    let expected = scanned
+        .items
+        .iter()
+        .chain(shows.items.iter().filter(|_| refresh_shows))
+        .collect::<Vec<_>>();
     let refreshed = adapter
         .get_items(
             source,
