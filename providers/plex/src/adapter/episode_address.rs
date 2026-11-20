@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,6 +14,8 @@ use crate::{
     },
     model::{LibrarySection, MediaItem},
 };
+
+const ADDRESS_READ_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Agent {
@@ -190,6 +195,16 @@ impl Order {
 
 impl SeriesAddresses {
     pub(super) async fn read<'a>(
+        connection: &PlexConnection,
+        section: &LibrarySection,
+        items: impl IntoIterator<Item = &'a MediaItem>,
+    ) -> Self {
+        tokio::time::timeout(ADDRESS_READ_BUDGET, Self::load(connection, section, items))
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn load<'a>(
         connection: &PlexConnection,
         section: &LibrarySection,
         items: impl IntoIterator<Item = &'a MediaItem>,

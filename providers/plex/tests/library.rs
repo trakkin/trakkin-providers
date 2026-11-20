@@ -3,8 +3,8 @@ use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
     library::{
-        ContentAddress, Item, LibraryProvider, Observation, content_address, field, item_result,
-        value,
+        ContentAddress, Item, LibraryProvider, MAXIMUM_PAGE_SIZE, Observation, content_address,
+        field, item_result, value,
     },
 };
 use wiremock::{
@@ -126,6 +126,39 @@ async fn interrupted_multi_field_mutation_reports_uncertainty_without_replaying_
             .iter()
             .any(|field| field.field == rating.field && field.value == rating.value)
     );
+}
+
+#[tokio::test]
+async fn large_pages_are_read_in_smaller_steps() {
+    let server = MockServer::start().await;
+    for (start, count) in [(0, 64), (64, 6)] {
+        let items = (start..start + count)
+            .map(|key| json!({"ratingKey":key.to_string(),"type":"movie","title":"Movie"}))
+            .collect::<Vec<_>>();
+        Mock::given(method("GET"))
+            .and(path("/library/sections/1/all"))
+            .and(header("x-plex-container-start", start.to_string().as_str()))
+            .and(header("x-plex-container-size", "64"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"MediaContainer":{"offset":start,"totalSize":70,"Metadata":items}}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let adapter = open(&server, json!({"key":"1","title":"Movies","type":"movie"})).await;
+    let source = Key::new("plex", "library:1");
+    let first = adapter
+        .list_items(source.clone(), None, MAXIMUM_PAGE_SIZE)
+        .await
+        .unwrap();
+    assert_eq!(first.items.len(), 64);
+    let last = adapter
+        .list_items(source, first.cursor, MAXIMUM_PAGE_SIZE)
+        .await
+        .unwrap();
+    assert_eq!(last.items.len(), 6);
+    assert!(last.complete);
 }
 
 #[tokio::test]

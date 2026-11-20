@@ -14,6 +14,9 @@ use crate::{
     model::{LibrarySection, MediaItem, MetadataContainer},
 };
 
+// Each page also looks up its shows within a fixed time.
+const PAGE_SIZE: u32 = 64;
+
 #[derive(Deserialize, Serialize)]
 struct Cursor {
     account: Key,
@@ -55,7 +58,7 @@ impl LibraryProvider for PlexAdapter {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage> {
-        let limit = limit as usize;
+        let limit = limit.min(PAGE_SIZE) as usize;
         let connection = self.connection().await?;
         if cursor.is_none() {
             Self::load_sections(&connection)
