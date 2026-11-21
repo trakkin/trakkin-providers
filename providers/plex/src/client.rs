@@ -20,6 +20,8 @@ pub struct PlexClient {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlexError {
+    #[error("Insufficient time to start another Plex request")]
+    Deadline,
     #[error("Plex rate limit requires waiting before another request")]
     RateLimited(Option<u64>),
     #[error("Plex server URL must be an HTTP(S) origin without credentials, query, or fragment")]
@@ -159,6 +161,13 @@ impl PlexClient {
         if let Some(token) = &self.token {
             request = request.header("X-Plex-Token", token);
         }
+        if let Some(left) = trakkin_provider_sdk::library::remaining_budget() {
+            let reserve = Duration::from_millis(150);
+            if left <= reserve {
+                return Err(PlexError::Deadline);
+            }
+            request = request.timeout((left - reserve).min(REQUEST_TIMEOUT));
+        }
         Ok(request)
     }
 }
@@ -174,7 +183,8 @@ impl PlexError {
         match self {
             Self::RateLimited(_) => Some(StatusCode::TOO_MANY_REQUESTS),
             Self::Response(status) => Some(*status),
-            Self::Transport(_)
+            Self::Deadline
+            | Self::Transport(_)
             | Self::InvalidBaseUrl
             | Self::InvalidPath
             | Self::Decode(_)

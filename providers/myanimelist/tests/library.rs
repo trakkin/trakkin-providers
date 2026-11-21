@@ -610,6 +610,45 @@ async fn refreshing_during_a_write_rechecks_the_original_revision_before_retryin
 }
 
 #[tokio::test]
+async fn insufficient_rpc_budget_rejects_the_write_before_dispatch() {
+    use std::sync::Arc;
+
+    use trakkin_provider_sdk::{
+        LaunchToken, library::library_service_server::LibraryServiceServer,
+    };
+
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    rated_series(&server, 6).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let service = LibraryServiceServer::new(library::Service::new(Arc::new(adapter)));
+    let mut client = library::Client::new(
+        service,
+        LaunchToken::new("fixture").unwrap(),
+        Duration::from_secs(1),
+    );
+    let request = Write {
+        operation: trakkin_provider_sdk::library::Operation::Update as i32,
+        item: "7".into(),
+        fields: vec![rating("7")],
+        operation_id: "budget".into(),
+        ..Default::default()
+    };
+    let response = client
+        .write(source("anime"), "probe", vec![request])
+        .await
+        .unwrap();
+    let Some(Outcome::Rejected(failure)) = &response.results[0].outcome else {
+        panic!("{response:?}")
+    };
+    assert_eq!(failure.code, "deadline");
+}
+
+#[tokio::test]
 async fn unconfirmed_writes_are_uncertain_and_quota_holds_block_further_requests() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

@@ -7,6 +7,7 @@ use reqwest::{RequestBuilder, Response, StatusCode, Url, header};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use trakkin_provider_sdk::http::{bounded_body, retry_after};
+use trakkin_provider_sdk::library::remaining_budget;
 
 use super::{Error, Result};
 
@@ -64,17 +65,36 @@ impl Client {
         })
     }
 
-    pub(super) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
-        let response = self.send(request).await?;
+    pub(super) async fn json<T: DeserializeOwned>(
+        &self,
+        request: RequestBuilder,
+        minimum_budget: Duration,
+    ) -> Result<T> {
+        let response = self.send(request, minimum_budget).await?;
         decode(response).await
     }
 
-    pub(super) async fn send(&self, request: RequestBuilder) -> Result<Response> {
+    pub(super) async fn send(
+        &self,
+        request: RequestBuilder,
+        minimum_budget: Duration,
+    ) -> Result<Response> {
         let mut gate = self.retry_at.lock().await;
         if let Some(delay) = gate.and_then(|end| end.checked_duration_since(Instant::now())) {
             return Err(Error::RateLimited(delay));
         }
-        let response = request.send().await?;
+        let budget = remaining_budget().unwrap_or(Duration::MAX);
+        if budget < minimum_budget {
+            return Err(Error::Deadline);
+        }
+        let response = request
+            .timeout(
+                budget
+                    .saturating_sub(Duration::from_millis(100))
+                    .min(TIMEOUT),
+            )
+            .send()
+            .await?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             let delay = retry_delay(response.headers(), SystemTime::now());
             *gate = Some(Instant::now() + delay);

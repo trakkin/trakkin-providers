@@ -17,6 +17,8 @@ use crate::model::{Domain, ListStatus, Media, Page, Viewer};
 pub const ACCESS_TOKEN: &str = "access_token";
 pub const CLIENT_ID: &str = "c34a0d2a062fb81bbeec35594edbb23b";
 const REFRESH_TOKEN: &str = "refresh_token";
+const READ_BUDGET: Duration = Duration::from_millis(150);
+const WRITE_BUDGET: Duration = Duration::from_secs(2);
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -34,6 +36,7 @@ pub enum Error {
     NotFound,
     InvalidRequest,
     RateLimited(Duration),
+    Deadline,
     Transport,
     Unavailable,
     ResponseTooLarge,
@@ -135,7 +138,9 @@ impl Client {
     }
 
     async fn tokens(&self, form: &[(&str, &str)], invalid_grant: Error) -> Result<TokenPair> {
-        let response = self.send(self.http.post(&self.oauth).form(form)).await?;
+        let response = self
+            .send(self.http.post(&self.oauth).form(form), READ_BUDGET)
+            .await?;
         if matches!(
             response.status(),
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
@@ -163,7 +168,7 @@ impl Client {
             .get(format!("{}/v2/users/@me", self.api))
             .query(&[("fields", "id,name")])
             .bearer_auth(&credentials.access_token);
-        let viewer: Viewer = match self.json(request).await {
+        let viewer: Viewer = match self.json(request, READ_BUDGET).await {
             Err(Error::NotFound) => return Err(Error::InvalidResponse),
             result => result?,
         };
@@ -264,7 +269,10 @@ impl Session {
     }
 
     async fn read<T: DeserializeOwned>(&self, request: impl Fn() -> RequestBuilder) -> Result<T> {
-        let send = |auth: TokenPair| self.client.json(request().bearer_auth(auth.access_token));
+        let send = |auth: TokenPair| {
+            self.client
+                .json(request().bearer_auth(auth.access_token), READ_BUDGET)
+        };
         let (revision, auth) = self.authorization().await?;
         match send(auth).await {
             Err(Error::Unauthorized) => {
@@ -318,7 +326,7 @@ impl Session {
             .http
             .delete(format!("{}/my_list_status", self.url(domain, id)))
             .bearer_auth(auth.access_token);
-        let response = self.client.send(request).await?;
+        let response = self.client.send(request, WRITE_BUDGET).await?;
         if !response.status().is_success() {
             return Err(Error::InvalidResponse);
         }
@@ -333,7 +341,7 @@ impl Session {
             .put(format!("{}/my_list_status", self.url(domain, id)))
             .form(fields)
             .bearer_auth(auth.access_token);
-        match self.client.json(request).await {
+        match self.client.json(request, WRITE_BUDGET).await {
             Ok(entry) => Ok(Save::Saved(entry)),
             Err(Error::Unauthorized) => {
                 self.renew(revision).await?;

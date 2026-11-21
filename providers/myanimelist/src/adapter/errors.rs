@@ -46,6 +46,11 @@ impl From<Error> for Failure {
             Error::RateLimited(delay) => {
                 Failure::new(RateLimited, "MyAnimeList rate limit reached").with_retry_after(delay)
             }
+            Error::Deadline => Failure::coded(
+                Unavailable,
+                "deadline",
+                "Insufficient time for a MyAnimeList request",
+            ),
             Error::Transport => Failure::coded(
                 Unavailable,
                 "transport_unavailable",

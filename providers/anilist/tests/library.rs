@@ -211,6 +211,109 @@ async fn manga_advertises_chapters_and_volumes_and_writes_only_the_requested_cou
 }
 
 #[tokio::test]
+async fn native_mutations_respect_remaining_rpc_time_and_quota() {
+    use std::{sync::Arc, time::Duration};
+
+    use trakkin_provider_sdk::{
+        LaunchToken,
+        library::{Client, Service, library_service_server::LibraryServiceServer},
+    };
+    for (delay, budget, throttled, mutations, response_delay) in [
+        (50, 3000, false, 1, 0),
+        (250, 2100, false, 0, 0),
+        (1000, 300, false, 0, 0),
+        (50, 3000, true, 0, 0),
+        (50, 2400, false, 1, 3000),
+    ] {
+        let server = MockServer::start().await;
+        let entry = |progress| {
+            json!({
+                "id": 10, "userId": 20, "mediaId": 30, "status": "CURRENT", "progress": progress
+            })
+        };
+        let mut response = ResponseTemplate::new(200)
+            .set_delay(Duration::from_millis(delay))
+            .set_body_json(json!({"data":{"Media":{
+                "id":30, "type":"ANIME", "episodes":12, "mediaListEntry":entry(1)
+            }}}));
+        if throttled {
+            response = response
+                .insert_header("x-ratelimit-remaining", "0")
+                .insert_header("retry-after", "9");
+        }
+        graphql("ResolveMedia")
+            .and(variables(json!({"id":30})))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        graphql("SaveState")
+            .and(variables(json!({"id":10,"progress":2,"status":"CURRENT"})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(response_delay))
+                    .set_body_json(json!({"data":{"SaveMediaListEntry":entry(2)}})),
+            )
+            .expect(mutations)
+            .mount(&server)
+            .await;
+        let adapter = open(&server).await;
+        let source = adapter
+            .discover_sources()
+            .await
+            .unwrap()
+            .sources
+            .into_iter()
+            .find(|source| source.kind.name == "anime")
+            .unwrap()
+            .key;
+        let service = LibraryServiceServer::new(Service::new(Arc::new(adapter)));
+        let mut client = Client::new(
+            service,
+            LaunchToken::new("fixture").unwrap(),
+            Duration::from_millis(budget),
+        );
+        let request = Write {
+            operation: trakkin_provider_sdk::library::Operation::Update as i32,
+            operation_id: "quota".into(),
+            item: "30".into(),
+            fields: vec![FieldValue::new(
+                field::Kind::Progress("episode".into()),
+                value::Kind::Count(2),
+            )],
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let result = client.write(source, "probe", vec![request]).await;
+        eprintln!(
+            "native delay={delay} budget={budget} quota={throttled} elapsed={:?} calls={}",
+            started.elapsed(),
+            server.received_requests().await.unwrap().len()
+        );
+        let reply = result.unwrap();
+        if response_delay > budget {
+            assert!(matches!(
+                reply.results[0].outcome,
+                Some(write_result::Outcome::Uncertain(_))
+            ));
+        } else if mutations == 1 {
+            assert!(matches!(
+                reply.results[0].outcome,
+                Some(write_result::Outcome::Applied(_))
+            ));
+        } else {
+            assert!(
+                matches!(
+                    reply.results[0].outcome,
+                    Some(write_result::Outcome::Rejected(_))
+                ),
+                "{reply:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn history_binds_the_effective_page_size_even_when_the_first_page_is_filtered() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

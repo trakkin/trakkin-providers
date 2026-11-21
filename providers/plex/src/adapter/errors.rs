@@ -9,7 +9,7 @@ use crate::client::PlexError;
 fn kind(error: &PlexError) -> FailureKind {
     match error {
         PlexError::RateLimited(_) => FailureKind::RateLimited,
-        PlexError::Transport(_) => FailureKind::Unavailable,
+        PlexError::Deadline | PlexError::Transport(_) => FailureKind::Unavailable,
         PlexError::Response(StatusCode::UNAUTHORIZED) => FailureKind::Authentication,
         PlexError::Response(StatusCode::FORBIDDEN) => FailureKind::Permission,
         PlexError::Response(status) if status.is_server_error() => FailureKind::Unavailable,

@@ -51,7 +51,14 @@ async fn execute(
     if requests.is_empty() {
         return Ok(WriteResult::unchanged(current));
     }
-    for (path, rating) in requests {
+    for (index, (path, rating)) in requests.into_iter().enumerate() {
+        if let Err(error) = require_budget(std::time::Duration::from_secs(2)) {
+            return if index == 0 {
+                Err(error)
+            } else {
+                Ok(WriteResult::uncertain(write.item, error))
+            };
+        }
         let mut query = vec![("key", write.item.as_str()), ("identifier", LIBRARY)];
         if let Some(rating) = &rating {
             query.push(("rating", rating));

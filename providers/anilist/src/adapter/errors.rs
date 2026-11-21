@@ -11,6 +11,7 @@ pub(super) fn native_failure(error: AniListError) -> Failure {
         AniListError::QuotaHold(_) | AniListError::RateLimited(_) => {
             (FailureKind::RateLimited, "rate_limited")
         }
+        AniListError::Deadline => (FailureKind::Unavailable, "deadline"),
         AniListError::Transport => (FailureKind::Unavailable, "transport_unavailable"),
         AniListError::Configuration => (FailureKind::InvalidInput, "invalid_configuration"),
         AniListError::ResponseTooLarge => (FailureKind::InvalidData, "response_limit"),

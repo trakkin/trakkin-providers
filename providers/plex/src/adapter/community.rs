@@ -217,6 +217,7 @@ impl Community {
             .matching(media, now.saturating_sub(TOLERANCE), i64::MAX)
             .await
             .map_err(AppendError::Rejected)?;
+        require_budget(Duration::from_secs(6)).map_err(AppendError::Rejected)?;
         self.discover
             .send_with_query(
                 Method::GET,
@@ -255,6 +256,8 @@ impl Community {
             ))
         })?;
         let receipt = format!("community:{activity}");
+        require_budget(Duration::from_secs(2))
+            .map_err(|failure| AppendError::Backdate(receipt.clone(), failure))?;
         let updated: Updated = self
             .graphql(
                 BACKDATE,

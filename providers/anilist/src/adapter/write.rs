@@ -126,7 +126,7 @@ async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result
                 "AniList returned a different item",
             ),
         ),
-        Err(error @ AniListError::QuotaHold(_)) => {
+        Err(error @ (AniListError::Deadline | AniListError::QuotaHold(_))) => {
             WriteResult::rejected(write.item, native_failure(error))
         }
         Err(error) => WriteResult::uncertain(write.item, native_failure(error)),

@@ -43,6 +43,8 @@ pub enum AniListError {
     ResponseTooLarge,
     #[error("AniList request exceeds the supported bound")]
     RequestTooLarge,
+    #[error("Insufficient time to start another AniList request")]
+    Deadline,
     #[error("AniList transport failed")]
     Transport,
 }
@@ -273,10 +275,11 @@ impl AniListClient {
 
     pub async fn remove_entry(&self, id: u32) -> Result<(), AniListError> {
         let data: Value = self
-            .execute(
+            .send(
                 "RemoveEntry",
                 include_str!("queries/remove_entry.graphql"),
                 &json!({"id":id}),
+                Duration::from_secs(2),
             )
             .await?;
         if data["DeleteMediaListEntry"]["deleted"] != true {
@@ -291,10 +294,11 @@ impl AniListClient {
         variables: Value,
     ) -> Result<ListEntry, AniListError> {
         let data: SavedEntryData = self
-            .execute(
+            .send(
                 "SaveState",
                 include_str!("queries/save_state.graphql"),
                 &variables,
+                Duration::from_secs(2),
             )
             .await?;
         let entry = data.entry.ok_or(AniListError::InvalidResponse)?;
@@ -309,6 +313,17 @@ impl AniListClient {
         operation_name: &'static str,
         query: &'static str,
         variables: &Value,
+    ) -> Result<T, AniListError> {
+        self.send(operation_name, query, variables, Duration::from_millis(150))
+            .await
+    }
+
+    async fn send<T: DeserializeOwned>(
+        &self,
+        operation_name: &'static str,
+        query: &'static str,
+        variables: &Value,
+        minimum_budget: Duration,
     ) -> Result<T, AniListError> {
         let payload = serde_json::to_vec(&Operation {
             operation_name,
@@ -327,9 +342,18 @@ impl AniListClient {
                 remaining.as_secs().saturating_add(1),
             ));
         }
+        let budget = trakkin_provider_sdk::library::remaining_budget().unwrap_or(Duration::MAX);
+        if budget < minimum_budget {
+            return Err(AniListError::Deadline);
+        }
         let response = self
             .client
             .post(self.endpoint.clone())
+            .timeout(
+                budget
+                    .saturating_sub(Duration::from_millis(100))
+                    .min(Duration::from_secs(15)),
+            )
             .header(AUTHORIZATION, self.authorization.clone())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(payload)
