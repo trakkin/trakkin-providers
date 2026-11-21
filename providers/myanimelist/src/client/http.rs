@@ -1,10 +1,11 @@
 use std::{
     net::IpAddr,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use reqwest::{RequestBuilder, Response, StatusCode, Url, header};
 use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
 use trakkin_provider_sdk::http::{bounded_body, retry_after};
 
 use super::{Error, Result};
@@ -18,6 +19,7 @@ pub struct Client {
     pub(super) http: reqwest::Client,
     pub(super) api: String,
     pub(super) oauth: String,
+    retry_at: Mutex<Option<Instant>>,
 }
 
 impl Client {
@@ -54,7 +56,12 @@ impl Client {
             .connect_timeout(Duration::from_secs(5))
             .timeout(TIMEOUT)
             .build()?;
-        Ok(Self { http, api, oauth })
+        Ok(Self {
+            http,
+            api,
+            oauth,
+            retry_at: Mutex::new(None),
+        })
     }
 
     pub(super) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
@@ -63,9 +70,14 @@ impl Client {
     }
 
     pub(super) async fn send(&self, request: RequestBuilder) -> Result<Response> {
+        let mut gate = self.retry_at.lock().await;
+        if let Some(delay) = gate.and_then(|end| end.checked_duration_since(Instant::now())) {
+            return Err(Error::RateLimited(delay));
+        }
         let response = request.send().await?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             let delay = retry_delay(response.headers(), SystemTime::now());
+            *gate = Some(Instant::now() + delay);
             return Err(Error::RateLimited(delay));
         }
         Ok(response)

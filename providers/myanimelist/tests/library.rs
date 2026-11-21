@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::{Value as Json, json};
 use trakkin_provider_myanimelist::MyAnimeListAdapter;
 use trakkin_provider_sdk::{
@@ -608,7 +610,7 @@ async fn refreshing_during_a_write_rechecks_the_original_revision_before_retryin
 }
 
 #[tokio::test]
-async fn unconfirmed_writes_are_uncertain() {
+async fn unconfirmed_writes_are_uncertain_and_quota_holds_block_further_requests() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;
     rated_series(&server, 6).await;
@@ -621,6 +623,7 @@ async fn unconfirmed_writes_are_uncertain() {
     for response in [
         ResponseTemplate::new(503),
         ResponseTemplate::new(200).set_body_json(json!({"status":"watching","score":6})),
+        ResponseTemplate::new(429).insert_header("retry-after", "55"),
     ] {
         Mock::given(method("PUT"))
             .and(path("/v2/anime/7/my_list_status"))
@@ -637,6 +640,17 @@ async fn unconfirmed_writes_are_uncertain() {
             Outcome::Uncertain(_)
         ));
     }
+    assert!(matches!(
+        write(&adapter, "anime", request).await,
+        Outcome::Rejected(_)
+    ));
+    let failure = adapter
+        .list_items(source("anime"), None, 1)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.kind, FailureKind::RateLimited);
+    assert!(failure.retry.delay().unwrap() > Duration::from_secs(50));
+    assert_eq!(server.received_requests().await.unwrap().len(), 7);
 }
 
 #[tokio::test]

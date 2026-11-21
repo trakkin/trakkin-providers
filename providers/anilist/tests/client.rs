@@ -98,6 +98,21 @@ async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion
 }
 
 #[tokio::test]
+async fn rate_limit_headers_stop_cloned_clients_without_repeating_a_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "25"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
+    assert_eq!(client.viewer().await, Err(AniListError::RateLimited(25)));
+    assert!(
+        matches!(client.clone().viewer().await, Err(AniListError::QuotaHold(delay)) if delay>=24)
+    );
+}
+
+#[tokio::test]
 async fn redirects_and_oversized_bodies_fail_without_forwarding_authorization() {
     let destination = MockServer::start().await;
     Mock::given(method("POST"))

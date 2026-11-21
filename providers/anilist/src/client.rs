@@ -1,14 +1,16 @@
 use std::{
     net::IpAddr,
-    time::{Duration, SystemTime},
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use reqwest::{
     Client, StatusCode, Url,
-    header::{AUTHORIZATION, HeaderValue},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 use trakkin_provider_sdk::http::{bounded_body, retry_after_seconds};
 
 use crate::model::{
@@ -29,6 +31,8 @@ pub enum AniListError {
     Permission,
     #[error("AniList rate limit requires waiting {0} seconds")]
     RateLimited(u64),
+    #[error("AniList quota requires waiting {0} seconds before the next request")]
+    QuotaHold(u64),
     #[error("AniList returned HTTP status {0}")]
     Http(u16),
     #[error("AniList returned a GraphQL operation error")]
@@ -48,6 +52,7 @@ pub struct AniListClient {
     client: Client,
     endpoint: Url,
     authorization: HeaderValue,
+    retry_at: Arc<Mutex<Option<Instant>>>,
 }
 
 #[derive(Serialize)]
@@ -124,6 +129,7 @@ impl AniListClient {
             client,
             endpoint,
             authorization,
+            retry_at: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -313,6 +319,14 @@ impl AniListClient {
         if payload.len() > MAX_REQUEST_BYTES {
             return Err(AniListError::RequestTooLarge);
         }
+        let mut gate = self.retry_at.lock().await;
+        if let Some(remaining) =
+            gate.and_then(|deadline| deadline.checked_duration_since(Instant::now()))
+        {
+            return Err(AniListError::QuotaHold(
+                remaining.as_secs().saturating_add(1),
+            ));
+        }
         let response = self
             .client
             .post(self.endpoint.clone())
@@ -322,8 +336,15 @@ impl AniListClient {
             .send()
             .await?;
         let status = response.status();
-        let retry_seconds =
-            retry_after_seconds(response.headers(), SystemTime::now()).unwrap_or(60);
+        let retry_seconds = retry_seconds(response.headers(), SystemTime::now());
+        if status == StatusCode::TOO_MANY_REQUESTS
+            || response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|value| value == "0")
+        {
+            *gate = Some(Instant::now() + Duration::from_secs(retry_seconds));
+        }
         if !status.is_success() {
             return Err(match status {
                 StatusCode::UNAUTHORIZED => AniListError::Authentication,
@@ -353,12 +374,51 @@ impl AniListClient {
                 match status {
                     401 => return Err(AniListError::Authentication),
                     403 => error = AniListError::Permission,
-                    429 => return Err(AniListError::RateLimited(retry_seconds)),
+                    429 => {
+                        *gate = Some(Instant::now() + Duration::from_secs(retry_seconds));
+                        return Err(AniListError::RateLimited(retry_seconds));
+                    }
                     _ => {}
                 }
             }
             return Err(error);
         }
         envelope.data.ok_or(AniListError::InvalidResponse)
+    }
+}
+
+fn retry_seconds(headers: &HeaderMap, now: SystemTime) -> u64 {
+    let after = retry_after_seconds(headers, now);
+    let now = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let reset = headers
+        .get("x-ratelimit-reset")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|reset| reset.saturating_sub(now));
+    after
+        .into_iter()
+        .chain(reset)
+        .max()
+        .unwrap_or(60)
+        .clamp(1, 3600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quota_delay_respects_http_dates_and_later_reset_times() {
+        let now = UNIX_EPOCH + Duration::from_millis(1250);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "retry-after",
+            "Thu, 01 Jan 1970 00:00:06 GMT".parse().unwrap(),
+        );
+        assert_eq!(retry_seconds(&headers, now), 5);
+        headers.insert("x-ratelimit-reset", "12".parse().unwrap());
+        assert_eq!(retry_seconds(&headers, now), 11);
+        headers.insert("retry-after", u64::MAX.into());
+        assert_eq!(retry_seconds(&headers, now), 3600);
     }
 }

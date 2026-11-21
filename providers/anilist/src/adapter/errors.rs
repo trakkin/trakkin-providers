@@ -8,7 +8,9 @@ pub(super) fn native_failure(error: AniListError) -> Failure {
     let (kind, code) = match error {
         AniListError::Authentication => (FailureKind::Authentication, "authentication_rejected"),
         AniListError::Permission => (FailureKind::Permission, "permission_denied"),
-        AniListError::RateLimited(_) => (FailureKind::RateLimited, "rate_limited"),
+        AniListError::QuotaHold(_) | AniListError::RateLimited(_) => {
+            (FailureKind::RateLimited, "rate_limited")
+        }
         AniListError::Transport => (FailureKind::Unavailable, "transport_unavailable"),
         AniListError::Configuration => (FailureKind::InvalidInput, "invalid_configuration"),
         AniListError::ResponseTooLarge => (FailureKind::InvalidData, "response_limit"),
@@ -18,7 +20,7 @@ pub(super) fn native_failure(error: AniListError) -> Failure {
     };
     let failure = Failure::coded(kind, code, error.to_string());
     match error {
-        AniListError::RateLimited(seconds) => {
+        AniListError::QuotaHold(seconds) | AniListError::RateLimited(seconds) => {
             failure.with_retry_after(Duration::from_secs(seconds.min(3600)))
         }
         _ => failure,

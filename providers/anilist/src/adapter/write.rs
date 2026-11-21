@@ -5,6 +5,7 @@ use trakkin_provider_sdk::library::*;
 
 use super::{Session, errors::native_failure};
 use crate::{
+    client::AniListError,
     mapping::{self, MediaDomain},
     model::ListEntry,
 };
@@ -125,6 +126,9 @@ async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result
                 "AniList returned a different item",
             ),
         ),
+        Err(error @ AniListError::QuotaHold(_)) => {
+            WriteResult::rejected(write.item, native_failure(error))
+        }
         Err(error) => WriteResult::uncertain(write.item, native_failure(error)),
     })
 }
