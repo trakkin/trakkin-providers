@@ -640,6 +640,50 @@ async fn unconfirmed_writes_are_uncertain() {
 }
 
 #[tokio::test]
+async fn scans_reject_duplicate_or_stalled_pages_instead_of_completing() {
+    let server = MockServer::start().await;
+    let adapter = open(&server).await;
+    let entry = json!({"node":{"id":3,"title":"Series"},"list_status":{"status":"on_hold"}});
+    for data in [
+        json!([]),
+        json!([entry, entry]),
+        json!([entry]),
+        json!([entry]),
+    ] {
+        let page = json!({
+            "data": data,
+            "paging": {"next": "https://api.myanimelist.net/v2/users/@me/animelist?offset=1"}
+        });
+        Mock::given(method("GET"))
+            .and(path("/v2/users/@me/animelist"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            adapter
+                .list_items(source("anime"), None, 2)
+                .await
+                .unwrap_err()
+                .kind,
+            FailureKind::InvalidData
+        );
+    }
+    let page = adapter.list_items(source("anime"), None, 2).await.unwrap();
+    assert_eq!(
+        adapter
+            .list_items(source("anime"), page.cursor, 2)
+            .await
+            .unwrap_err()
+            .kind,
+        FailureKind::InvalidData
+    );
+}
+
+#[tokio::test]
 async fn removal_requires_matching_revision_and_untracked_readback() {
     let server = MockServer::start().await;
     let adapter = open(&server).await;

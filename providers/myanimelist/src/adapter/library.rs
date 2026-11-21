@@ -1,4 +1,7 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{MyAnimeListAdapter, Session, write};
@@ -14,6 +17,7 @@ struct Cursor {
     source: Key,
     limit: u32,
     offset: u32,
+    previous: String,
 }
 
 #[async_trait]
@@ -119,11 +123,24 @@ impl LibraryProvider for MyAnimeListAdapter {
         if page.data.len() > limit as usize || more && page.data.is_empty() {
             return Err(Error::InvalidResponse.into());
         }
-        let items = page
-            .data
-            .iter()
-            .map(|entry| mapping::item(domain, &entry.node, Some(&entry.list_status)))
-            .collect::<Result<Vec<_>>>()?;
+        let mut ids = HashSet::new();
+        let mut signature = Sha256::new();
+        let mut items = Vec::with_capacity(page.data.len());
+        for entry in page.data {
+            if !ids.insert(entry.node.id) {
+                return Err(Error::InvalidResponse.into());
+            }
+            signature.update(entry.node.id.to_le_bytes());
+            items.push(mapping::item(
+                domain,
+                &entry.node,
+                Some(&entry.list_status),
+            )?);
+        }
+        let previous = hex::encode(signature.finalize());
+        if cursor.is_some_and(|c| c.previous == previous) {
+            return Err(Error::InvalidResponse.into());
+        }
         let offset = offset
             .checked_add(items.len() as u32)
             .ok_or(Error::InvalidResponse)?;
@@ -135,6 +152,7 @@ impl LibraryProvider for MyAnimeListAdapter {
                     source,
                     limit,
                     offset,
+                    previous,
                 })
                 .expect("cursor serializes")
             }),

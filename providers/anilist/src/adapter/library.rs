@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{AniListAdapter, Session, errors::native_failure, library_domain};
@@ -14,6 +15,7 @@ struct Cursor {
     source: Key,
     limit: u32,
     page: u32,
+    previous: Option<String>,
 }
 
 impl Session {
@@ -150,6 +152,7 @@ impl LibraryProvider for AniListAdapter {
                 source: source.clone(),
                 limit,
                 page: 1,
+                previous: None,
             });
         if cursor.source != source || cursor.limit != limit || cursor.page == 0 {
             return Err(Failure::invalid("AniList cursor does not match this scan"));
@@ -159,10 +162,22 @@ impl LibraryProvider for AniListAdapter {
             .library_page(session.viewer.id, domain.native_type(), cursor.page, limit)
             .await
             .map_err(native_failure)?;
+        let mut hash = Sha256::new();
+        for entry in &entries {
+            hash.update(entry.id.to_le_bytes());
+        }
+        let signature = hex::encode(hash.finalize());
+        if cursor.previous.as_ref() == Some(&signature) {
+            return Err(Failure::new(
+                FailureKind::InvalidData,
+                "AniList returned the previous page",
+            ));
+        }
         cursor.page = cursor
             .page
             .checked_add(1)
             .ok_or_else(|| Failure::invalid("too many AniList pages"))?;
+        cursor.previous = Some(signature);
         let items = entries
             .iter()
             .map(|entry| item(domain, entry))
