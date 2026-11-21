@@ -33,7 +33,24 @@ impl PlexAdapter {
         &self,
         request: StartAuthenticationRequest,
     ) -> ControlResult<AuthenticationProgress> {
-        if request.method != PIN_METHOD {
+        let result = self.begin_pin(&request.method).await;
+        match &result {
+            Ok(_) => tracing::info!(
+                authentication.status = "AUTHENTICATION_STATUS_INPUT_REQUIRED",
+                event.name = "authentication_started",
+                "Plex authentication started"
+            ),
+            Err(failure) => tracing::warn!(
+                failure.code = %failure.code,
+                failure.category = ?failure.kind,
+                event.name = "authentication_failed", "Plex authentication could not be started"
+            ),
+        }
+        result
+    }
+
+    async fn begin_pin(&self, method: &str) -> ControlResult<AuthenticationProgress> {
+        if method != PIN_METHOD {
             return Err(operation_failure(
                 FailureKind::InvalidInput,
                 "authentication_method_unknown",
@@ -174,6 +191,17 @@ impl PlexAdapter {
                 }
             }
         };
+        let status = match &state {
+            AuthenticationState::Completed { .. } => Some("AUTHENTICATION_STATUS_COMPLETED"),
+            AuthenticationState::Expired => Some("AUTHENTICATION_STATUS_EXPIRED"),
+            _ => None,
+        };
+        if let Some(status) = status {
+            tracing::info!(
+                authentication.status = %status,
+                event.name = "authentication_finished", "Plex authentication finished"
+            );
+        }
         Ok(AuthenticationProgress {
             authentication_id,
             state,
@@ -181,12 +209,27 @@ impl PlexAdapter {
     }
 
     pub(super) async fn cancel_pin(&self, authentication_id: &str) -> ControlResult<()> {
-        self.authentications
+        if self
+            .authentications
             .lock()
             .await
             .remove(authentication_id)
-            .map(|_| ())
-            .ok_or_else(authentication_not_found)
+            .is_some()
+        {
+            tracing::info!(
+                event.name = "authentication_cancelled",
+                "Plex authentication cancelled"
+            );
+            Ok(())
+        } else {
+            let failure = authentication_not_found();
+            tracing::warn!(
+                failure.code = %failure.code,
+                failure.category = ?failure.kind,
+                event.name = "authentication_failed", "Plex authentication cancellation failed"
+            );
+            Err(failure)
+        }
     }
 }
 

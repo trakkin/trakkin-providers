@@ -273,16 +273,29 @@ impl ProviderControl for PlexAdapter {
     ) -> ControlResult<OpenConnectionResult> {
         let credentials = configuration.credentials.current();
         let settings = PlexSettings::parse(&configuration.settings, &credentials.values).map_err(
-            |field_problems| Failure {
-                field_problems,
-                ..operation_failure(
-                    FailureKind::InvalidInput,
-                    "invalid_connection",
-                    "The Plex connection settings are invalid.",
-                )
+            |field_problems| {
+                tracing::warn!(
+                    problem_count = field_problems.len(),
+                    event.name = "connection_failed",
+                    "Plex connection settings were rejected"
+                );
+                Failure {
+                    field_problems,
+                    ..operation_failure(
+                        FailureKind::InvalidInput,
+                        "invalid_connection",
+                        "The Plex connection settings are invalid.",
+                    )
+                }
             },
         )?;
-        let (resolved, patches) = self.open_server(&settings).await?;
+        let (resolved, patches) = self.open_server(&settings).await.inspect_err(|failure| {
+            tracing::warn!(
+                failure.code = %failure.code,
+                failure.category = ?failure.kind,
+                event.name = "connection_failed", "Plex connection could not be opened"
+            );
+        })?;
         if !patches.is_empty() {
             configuration
                 .credentials
@@ -308,6 +321,11 @@ impl ProviderControl for PlexAdapter {
             display_name,
         };
         *self.connection.write().await = Some(connection);
+        tracing::info!(
+            account_count = 1,
+            event.name = "connection_opened",
+            "Plex connection opened"
+        );
         Ok(OpenConnectionResult {
             accounts: vec![account],
         })
@@ -316,18 +334,28 @@ impl ProviderControl for PlexAdapter {
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
         let connection = self.connection().await?;
         let sections = Self::load_sections(&connection).await.map_err(|error| {
-            plex_failure(
+            let failure = plex_failure(
                 &error,
                 "source_discovery_failed",
                 "Plex libraries could not be discovered.",
-            )
+            );
+            tracing::warn!(
+                failure.code = %failure.code,
+                failure.category = ?failure.kind,
+                event.name = "discovery_failed", "Plex source discovery failed"
+            );
+            failure
         })?;
-        Ok(DiscoverSourcesResult {
-            sources: sections
-                .into_iter()
-                .map(|section| Self::source_snapshot(&connection, section))
-                .collect(),
-        })
+        let sources: Vec<_> = sections
+            .into_iter()
+            .map(|section| Self::source_snapshot(&connection, section))
+            .collect();
+        tracing::info!(
+            source_count = sources.len(),
+            event.name = "sources_discovered",
+            "Plex sources discovered"
+        );
+        Ok(DiscoverSourcesResult { sources })
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {

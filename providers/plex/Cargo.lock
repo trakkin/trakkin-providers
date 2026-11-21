@@ -2339,6 +2339,7 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
+ "tracing",
  "trakkin-provider-sdk",
  "url",
  "uuid",

@@ -203,6 +203,20 @@ impl PlexAdapter {
                 user.id == 0 || user.id > i64::MAX as u64 || user.name.trim().is_empty()
             })
         {
+            tracing::warn!(
+                event.name = "plex.user_list_invalid",
+                user.count = users.len(),
+                user.unique_count = identities.len(),
+                user.invalid_id_count = users
+                    .iter()
+                    .filter(|user| user.id == 0 || user.id > i64::MAX as u64)
+                    .count(),
+                user.unnamed_count = users
+                    .iter()
+                    .filter(|user| user.name.trim().is_empty())
+                    .count(),
+                "Plex account list failed identity validation"
+            );
             return Err(account_failure(
                 "plex_users_invalid",
                 "Plex returned an invalid server user list.",
