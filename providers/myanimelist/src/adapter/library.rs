@@ -91,6 +91,18 @@ impl LibraryProvider for MyAnimeListAdapter {
                 atomic: false,
                 deduplicates_operations: false,
             }),
+            write_effects: vec![WriteEffect {
+                write: Channel::Status.into(),
+                description:
+                    "may change planning list membership, progress, dates and completion counts"
+                        .into(),
+                affects: vec![
+                    Channel::Progress.into(),
+                    Channel::Completions.into(),
+                    Channel::Dates.into(),
+                    Channel::Membership.into(),
+                ],
+            }],
             ..Default::default()
         })
     }

@@ -133,6 +133,25 @@ impl LibraryProvider for AniListAdapter {
                 deduplicates_operations: false,
             }),
             list_events: true,
+            write_effects: vec![
+                WriteEffect {
+                    write: Channel::Status.into(),
+                    description:
+                        "may change planning list membership, progress, dates and completion counts and record plays".into(),
+                    affects: vec![
+                        Channel::Progress.into(),
+                        Channel::Dates.into(),
+                        Channel::Membership.into(),
+                        Channel::Completions.into(),
+                        Channel::History.into(),
+                    ],
+                },
+                WriteEffect {
+                    write: Channel::Progress.into(),
+                    description: "may record plays".into(),
+                    affects: vec![Channel::History.into()],
+                },
+            ],
             ..Default::default()
         })
     }

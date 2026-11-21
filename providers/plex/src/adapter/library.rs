@@ -48,6 +48,18 @@ impl LibraryProvider for PlexAdapter {
             write_events: connection.community.is_some(),
             watch: connection.user_id.is_some(),
             callbacks: connection.webhook_account.is_some(),
+            write_effects: vec![
+                WriteEffect {
+                    write: Channel::Progress.into(),
+                    description: "may record plays and change completion counts".into(),
+                    affects: vec![Channel::Completions.into(), Channel::History.into()],
+                },
+                WriteEffect {
+                    write: Channel::History.into(),
+                    description: "may change progress and completion counts".into(),
+                    affects: vec![Channel::Progress.into(), Channel::Completions.into()],
+                },
+            ],
             ..Default::default()
         })
     }
