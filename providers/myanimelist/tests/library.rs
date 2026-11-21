@@ -123,8 +123,8 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     }));
     let tracked = json!({
         "node": {
-            "id": 23, "title": "Series", "status": "finished_airing",
-            "num_episodes": 12
+            "id": 23, "title": "Series", "media_type": "tv", "status": "finished_airing",
+            "num_episodes": 12, "start_date": "2020-04", "genres": [{"name": "Drama"}]
         },
         "list_status": {
             "status": "watching", "score": 7, "num_watched_episodes": 3, "comments": "Pick up here",
@@ -173,6 +173,19 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     assert_eq!(item.extents[0].count, 12);
     assert!(item.extents[0].complete);
     assert_eq!(item.capability_profile, capabilities.id);
+    assert_eq!(
+        item.metadata["type"].values[0].value,
+        Some(ScalarValue::Text("anime".into()))
+    );
+    assert_eq!(
+        item.metadata["format"].values[0].value,
+        Some(ScalarValue::Text("tv".into()))
+    );
+    assert_eq!(
+        item.metadata["year"].values[0].value,
+        Some(ScalarValue::Integer(2020))
+    );
+    assert!(item.metadata.contains_key("genres"));
     let state = item.state.as_ref().unwrap();
     assert!(state.tracked && state.revision.is_some());
     assert!(
@@ -255,6 +268,11 @@ async fn manga_reads_and_lookups_keep_namespaces_and_results_distinct() {
     let item = &page.items[0];
     let profile = adapter.describe(source("manga")).await.unwrap();
     assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
+    assert_eq!(
+        item.metadata["type"].values[0].value,
+        Some(ScalarValue::Text("manga".into()))
+    );
+    assert!(!item.metadata.contains_key("format"));
     let reference = "net.myanimelist://manga/23";
     for (name, count) in [("chapter", 11), ("volume", 2)] {
         assert!(

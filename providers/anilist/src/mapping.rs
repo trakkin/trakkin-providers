@@ -1,5 +1,10 @@
+use std::collections::BTreeMap;
+
 use sha2::{Digest, Sha256};
-use trakkin_provider_sdk::library::{self, Extent, Key, Status, field, value};
+use trakkin_provider_sdk::{
+    common::ScalarValue,
+    library::{self, Extent, Key, MetadataField, Status, field, value},
+};
 
 use crate::model::{ListEntry, Media as NativeMedia};
 
@@ -55,6 +60,30 @@ pub fn reference(id: u32) -> String {
 
 pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
+}
+
+fn plain_description(description: &str) -> Option<String> {
+    let text = html2text::from_read_with_decorator(
+        description.as_bytes(),
+        usize::MAX,
+        html2text::render::TrivialDecorator::new(),
+    )
+    .ok()?;
+    let mut newlines = 0;
+    let text: String = text
+        .trim()
+        .chars()
+        .filter(|character| {
+            if *character == '\n' {
+                newlines += 1;
+                newlines <= 2
+            } else {
+                newlines = 0;
+                true
+            }
+        })
+        .collect();
+    (!text.is_empty()).then_some(text)
 }
 
 impl ProgressAxis {
@@ -189,6 +218,39 @@ pub(crate) fn item(
             })
         })
         .collect();
+    let mut metadata = BTreeMap::new();
+    for (key, label, value) in [
+        (
+            "description",
+            "Description",
+            native.description.as_deref().and_then(plain_description),
+        ),
+        ("type", "Type", Some(domain.native_type().into())),
+        ("format", "Format", native.format.clone()),
+        ("release_status", "Release status", native.status.clone()),
+    ] {
+        if let Some(value) = value {
+            metadata.insert(
+                key.into(),
+                metadata_field(label, [ScalarValue::Text(value)]),
+            );
+        }
+    }
+    if let Some(year) = native.season_year {
+        metadata.insert(
+            "year".into(),
+            metadata_field("Year", [ScalarValue::Integer(year.into())]),
+        );
+    }
+    if !native.genres.is_empty() {
+        metadata.insert(
+            "genres".into(),
+            metadata_field(
+                "Genres",
+                native.genres.iter().cloned().map(ScalarValue::Text),
+            ),
+        );
+    }
     let addresses = identity(&reference, domain);
     let alternates = native
         .id_mal
@@ -199,6 +261,7 @@ pub(crate) fn item(
         key: native.id.to_string(),
         capability_profile: domain.entry_profile(entry.is_some_and(ListEntry::can_write_notes)),
         title,
+        metadata,
         addresses,
         alternates,
         extents,
@@ -216,6 +279,13 @@ fn identity(reference: &str, domain: MediaDomain) -> Vec<library::ContentAddress
                 .map(|axis| library::ContentAddress::counter(reference, axis.name(), axis.name())),
         )
         .collect()
+}
+
+fn metadata_field(label: &str, values: impl IntoIterator<Item = ScalarValue>) -> MetadataField {
+    MetadataField {
+        label: label.into(),
+        values: values.into_iter().map(Into::into).collect(),
+    }
 }
 
 fn state(domain: MediaDomain, entry: Option<&ListEntry>) -> library::State {

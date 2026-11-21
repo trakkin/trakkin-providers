@@ -63,6 +63,12 @@ pub struct Media {
     pub volumes: Option<u32>,
     pub status: Option<String>,
     pub title: Option<Title>,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    pub format: Option<String>,
+    pub season_year: Option<u32>,
+    pub duration: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

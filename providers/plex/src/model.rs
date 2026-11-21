@@ -86,20 +86,33 @@ pub struct MediaItem {
     pub title: String,
     pub parent_title: Option<String>,
     pub grandparent_title: Option<String>,
+    pub summary: Option<String>,
+    pub duration: Option<i64>,
+    pub added_at: Option<i64>,
     pub updated_at: Option<i64>,
+    pub originally_available_at: Option<String>,
+    pub year: Option<i64>,
     pub index: Option<i64>,
     pub parent_index: Option<i64>,
+    pub leaf_count: Option<i64>,
     pub user_rating: Option<f64>,
     pub view_count: Option<i64>,
     pub view_offset: Option<i64>,
     pub last_viewed_at: Option<i64>,
     #[serde(rename = "Guid", default)]
     pub guids: Vec<PlexGuid>,
+    #[serde(rename = "Genre", default)]
+    pub genres: Vec<Tag>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PlexGuid {
     pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Tag {
+    pub tag: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

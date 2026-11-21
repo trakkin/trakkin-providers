@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{
-    common::CalendarDate,
+    common::{CalendarDate, ScalarValue},
     library::{
-        self, ContentAddress, Extent, Item, Key, Observation, Result, State, Status, field, moment,
-        value,
+        self, ContentAddress, Extent, Item, Key, MetadataField, Observation, Result, State, Status,
+        field, moment, value,
     },
 };
 
@@ -96,11 +98,61 @@ pub fn item(domain: Domain, media: &Media, entry: Option<&ListStatus>) -> Result
         key: media.id.to_string(),
         capability_profile: domain.profile_id().into(),
         title: media.title.clone(),
+        metadata: metadata(domain, media),
         addresses,
         extents,
         state: Some(state(domain, entry)?),
         ..Default::default()
     })
+}
+
+fn metadata(domain: Domain, media: &Media) -> BTreeMap<String, MetadataField> {
+    let mut fields = BTreeMap::new();
+    for (key, label, text) in [
+        ("type", "Type", Some(domain.slug())),
+        ("description", "Description", media.synopsis.as_deref()),
+        ("format", "Format", media.media_type.as_deref()),
+        ("release_status", "Release status", media.status.as_deref()),
+    ] {
+        if let Some(text) = text.map(str::trim).filter(|s| !s.is_empty()) {
+            fields.insert(
+                key.into(),
+                MetadataField {
+                    label: label.into(),
+                    values: vec![ScalarValue::Text(text.into()).into()],
+                },
+            );
+        }
+    }
+    if let Some(year) = media
+        .start_date
+        .as_deref()
+        .and_then(|date| date.split('-').next())
+        .and_then(|year| year.parse::<i64>().ok())
+        .filter(|year| (1..=9999).contains(year))
+    {
+        fields.insert(
+            "year".into(),
+            MetadataField {
+                label: "Year".into(),
+                values: vec![ScalarValue::Integer(year).into()],
+            },
+        );
+    }
+    if !media.genres.is_empty() {
+        fields.insert(
+            "genres".into(),
+            MetadataField {
+                label: "Genres".into(),
+                values: media
+                    .genres
+                    .iter()
+                    .map(|g| ScalarValue::Text(g.name.clone()).into())
+                    .collect(),
+            },
+        );
+    }
+    fields
 }
 
 fn state(domain: Domain, entry: Option<&ListStatus>) -> Result<State> {

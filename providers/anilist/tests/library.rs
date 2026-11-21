@@ -34,7 +34,7 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
             "LibraryPage",
             json!({"MediaListCollection":{"hasNextChunk":false,"lists":[{"entries":[{
                 "id":10,"userId":20,"mediaId":30,"progress":5,"status":"CURRENT",
-                "media":{"id":30,"idMal":52,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Tracked"}}
+                "media":{"id":30,"idMal":52,"type":"ANIME","format":"TV","seasonYear":2024,"status":"FINISHED","episodes":12,"title":{"userPreferred":"Tracked"}}
             },{
                 "id":11,"userId":20,"mediaId":32,"progress":2,"status":"REPEATING","repeat":0,
                 "media":{"id":32,"type":"ANIME","status":"FINISHED","episodes":12,"title":{"userPreferred":"Repeating"}}
@@ -68,6 +68,19 @@ async fn exposes_tracked_progress_and_resolves_untracked_targets() {
         page.items
             .iter()
             .all(|item| item.capability_profile == capabilities.id)
+    );
+    let metadata = &page.items[0].metadata;
+    assert_eq!(
+        metadata["type"].values[0].value,
+        Some(ScalarValue::Text("ANIME".into()))
+    );
+    assert_eq!(
+        metadata["format"].values[0].value,
+        Some(ScalarValue::Text("TV".into()))
+    );
+    assert_eq!(
+        metadata["year"].values[0].value,
+        Some(ScalarValue::Integer(2024))
     );
     assert!(
         profile
@@ -198,6 +211,10 @@ async fn manga_advertises_chapters_and_volumes_and_writes_only_the_requested_cou
         panic!("volume write was not applied: {applied:?}");
     };
     assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
+    assert_eq!(
+        item.metadata["type"].values[0].value,
+        Some(ScalarValue::Text("MANGA".into()))
+    );
     let fields = &item.state.as_ref().unwrap().fields;
     assert!(fields.contains(&Observation::new(
         field::Kind::Progress("chapter".into()),

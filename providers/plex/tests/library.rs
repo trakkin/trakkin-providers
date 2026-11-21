@@ -115,6 +115,10 @@ async fn interrupted_multi_field_mutation_reports_uncertainty_without_replaying_
     };
     assert_eq!(item.capability_profile, profile.capability_profiles[0].id);
     assert!(profile.capability_profiles[0].append_history);
+    assert_eq!(
+        item.metadata["type"].values[0].value,
+        Some(ScalarValue::Text("movie".into()))
+    );
     let fields = &item.state.as_ref().unwrap().fields;
     assert!(
         fields
@@ -218,10 +222,10 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
         shows.items[0].capability_profile,
         episodes.items[0].capability_profile
     );
-    for (item, playable) in [
-        (&shows.items[0], false),
-        (&seasons.items[0], false),
-        (&episodes.items[0], true),
+    for (item, media_type, playable) in [
+        (&shows.items[0], "show", false),
+        (&seasons.items[0], "season", false),
+        (&episodes.items[0], "episode", true),
     ] {
         let capabilities = profile
             .capability_profiles
@@ -229,6 +233,10 @@ async fn reads_sparse_episodes_without_fetching_a_season_roster() {
             .find(|p| p.id == item.capability_profile)
             .unwrap();
         assert_eq!(capabilities.append_history, playable);
+        assert_eq!(
+            item.metadata["type"].values[0].value,
+            Some(ScalarValue::Text(media_type.into()))
+        );
     }
     assert_eq!(
         episodes.items[1].addresses,

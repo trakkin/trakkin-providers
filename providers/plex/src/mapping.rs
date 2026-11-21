@@ -1,10 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{
     NativeRef,
+    common::ScalarValue,
     control::model::{Key, Term},
-    library::{self, ContentAddress, Observation, content_address::Location, field, value},
+    library::{
+        self, ContentAddress, MetadataField, Observation, content_address::Location, field, value,
+    },
 };
 
 use crate::{capabilities::Capabilities, model::MediaItem};
@@ -56,6 +59,53 @@ pub(crate) fn item(
     server: &str,
     ordered: Option<ContentAddress>,
 ) -> library::Item {
+    let mut fields = BTreeMap::new();
+    let mut push = |key: &str, label: &str, value: Option<String>| {
+        if let Some(value) = value.and_then(display_text) {
+            fields.insert(key.into(), metadata(label, [ScalarValue::Text(value)]));
+        }
+    };
+    push("type", "Type", Some(item.media_type.clone()));
+    push("description", "Description", item.summary.clone());
+    push(
+        "runtime",
+        "Runtime",
+        item.duration
+            .filter(|value| *value >= 0)
+            .map(|value| format!("{} min {} sec", value / 60_000, (value / 1000) % 60)),
+    );
+    push(
+        "release_date",
+        "Release date",
+        item.originally_available_at.clone(),
+    );
+    let (index_label, parent_index_label) = match item.media_type.as_str() {
+        "episode" => ("Episode", "Season"),
+        "track" => ("Track", "Disc"),
+        "season" => ("Season", "Parent index"),
+        _ => ("Index", "Parent index"),
+    };
+    for (key, label, value) in [
+        ("year", "Year", item.year),
+        ("index", index_label, item.index),
+        ("parent_index", parent_index_label, item.parent_index),
+    ] {
+        if let Some(value) = value {
+            fields.insert(key.into(), metadata(label, [ScalarValue::Integer(value)]));
+        }
+    }
+    let genres = item
+        .genres
+        .iter()
+        .filter_map(|genre| display_text(genre.tag.clone()))
+        .collect::<Vec<_>>();
+    if !genres.is_empty() {
+        fields.insert(
+            "genres".into(),
+            metadata("Genres", genres.into_iter().map(ScalarValue::Text)),
+        );
+    }
+
     let addresses = addresses(item, server);
     let alternates = alternates(item, ordered);
     let capabilities = Capabilities::for_item(&item.media_type);
@@ -66,10 +116,18 @@ pub(crate) fn item(
         capability_profile: capabilities.id().into(),
         title: display_name(item),
         order: order(item),
+        metadata: fields,
         addresses,
         alternates,
         state: Some(state),
         ..Default::default()
+    }
+}
+
+fn metadata(label: &str, values: impl IntoIterator<Item = ScalarValue>) -> MetadataField {
+    MetadataField {
+        label: label.into(),
+        values: values.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -451,6 +509,15 @@ fn display_part(value: &str) -> Option<String> {
         .collect::<String>();
     let normalized = normalized.trim();
     (!normalized.is_empty()).then(|| normalized.to_owned())
+}
+
+fn display_text(value: String) -> Option<String> {
+    let value = value
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\r' | '\t'))
+        .collect::<String>();
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 #[cfg(test)]

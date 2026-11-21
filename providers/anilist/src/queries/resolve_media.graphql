@@ -7,6 +7,11 @@ query ResolveMedia($id: Int, $idMal: Int, $type: MediaType) {
     chapters
     volumes
     status
+    description(asHtml: true)
+    genres
+    format
+    seasonYear
+    duration
     title {
       userPreferred
       romaji

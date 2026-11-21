@@ -56,6 +56,11 @@ mutation SaveState(
       chapters
       volumes
       status
+      description(asHtml: true)
+      genres
+      format
+      seasonYear
+      duration
       title {
         userPreferred
         romaji

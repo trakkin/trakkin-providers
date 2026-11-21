@@ -41,10 +41,20 @@ pub struct Media {
     pub id: u32,
     pub title: String,
     pub status: Option<String>,
+    pub media_type: Option<String>,
+    pub synopsis: Option<String>,
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<Genre>,
     pub num_episodes: Option<u32>,
     pub num_volumes: Option<u32>,
     pub num_chapters: Option<u32>,
     pub my_list_status: Option<ListStatus>,
+}
+
+#[derive(Deserialize)]
+pub struct Genre {
+    pub name: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -107,7 +117,7 @@ impl Domain {
         let flag = self.repeat_flag();
         let repeats = self.repeat_count();
         format!(
-            "id,title,status,{totals},\
+            "id,title,synopsis,start_date,genres,media_type,status,{totals},\
              {status}{{status,score,{progress},{flag},{repeats},start_date,finish_date,comments,updated_at}}"
         )
     }

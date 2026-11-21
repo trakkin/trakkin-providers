@@ -33,6 +33,11 @@ query LibraryPage($userId: Int!, $type: MediaType!, $chunk: Int!, $perChunk: Int
           chapters
           volumes
           status
+          description(asHtml: true)
+          genres
+          format
+          seasonYear
+          duration
           title {
             userPreferred
             romaji
