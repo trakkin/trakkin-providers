@@ -9,13 +9,15 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use trakkin_provider_sdk::http::retry_after_seconds;
+use trakkin_provider_sdk::http::{bounded_body, retry_after_seconds};
 
 use crate::model::{
     CollectionData, ListEntry, Media, MediaData, SavedEntryData, Viewer, ViewerData,
 };
 
 pub(crate) const ENDPOINT: &str = "https://graphql.anilist.co";
+const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = 128 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AniListError {
@@ -33,6 +35,10 @@ pub enum AniListError {
     Graphql,
     #[error("AniList response was incomplete or invalid")]
     InvalidResponse,
+    #[error("AniList response exceeds the supported bound")]
+    ResponseTooLarge,
+    #[error("AniList request exceeds the supported bound")]
+    RequestTooLarge,
     #[error("AniList transport failed")]
     Transport,
 }
@@ -304,6 +310,9 @@ impl AniListClient {
             variables,
         })
         .map_err(|_| AniListError::Configuration)?;
+        if payload.len() > MAX_REQUEST_BYTES {
+            return Err(AniListError::RequestTooLarge);
+        }
         let response = self
             .client
             .post(self.endpoint.clone())
@@ -323,7 +332,8 @@ impl AniListClient {
                 _ => AniListError::Http(status.as_u16()),
             });
         }
-        let bytes = response.bytes().await?;
+        let bytes =
+            bounded_body(response, MAX_RESPONSE_BYTES, AniListError::ResponseTooLarge).await?;
         let envelope: Envelope<T> =
             serde_json::from_slice(&bytes).map_err(|_| AniListError::InvalidResponse)?;
         if !envelope.errors.is_empty() {

@@ -11,6 +11,8 @@ pub(super) fn native_failure(error: AniListError) -> Failure {
         AniListError::RateLimited(_) => (FailureKind::RateLimited, "rate_limited"),
         AniListError::Transport => (FailureKind::Unavailable, "transport_unavailable"),
         AniListError::Configuration => (FailureKind::InvalidInput, "invalid_configuration"),
+        AniListError::ResponseTooLarge => (FailureKind::InvalidData, "response_limit"),
+        AniListError::RequestTooLarge => (FailureKind::InvalidInput, "request_limit"),
         AniListError::Http(500..=599) => (FailureKind::Unavailable, "anilist_unavailable"),
         _ => (FailureKind::InvalidData, "invalid_anilist_response"),
     };
@@ -38,9 +40,9 @@ mod tests {
     fn native_failures_keep_reason_and_retry_advice() {
         for (error, kind, code, retry) in [
             (
-                AniListError::Configuration,
+                AniListError::RequestTooLarge,
                 FailureKind::InvalidInput,
-                "invalid_configuration",
+                "request_limit",
                 FailureRetryAdvice::NotRetryable,
             ),
             (
@@ -54,6 +56,12 @@ mod tests {
                 FailureKind::RateLimited,
                 "rate_limited",
                 FailureRetryAdvice::retry_after(Duration::from_secs(7)),
+            ),
+            (
+                AniListError::ResponseTooLarge,
+                FailureKind::InvalidData,
+                "response_limit",
+                FailureRetryAdvice::NotRetryable,
             ),
         ] {
             let failure = native_failure(error);

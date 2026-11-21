@@ -414,25 +414,37 @@ async fn concurrent_callbacks_cannot_reuse_a_code_or_publish_secrets_after_cance
 }
 
 #[tokio::test]
-async fn credentials_are_not_forwarded_on_redirects() {
+async fn credentials_are_not_forwarded_on_redirects_and_oversized_responses_are_bounded() {
     let server = MockServer::start().await;
     let destination = MockServer::start().await;
     let adapter = adapter(&server);
-    Mock::given(path("/v2/users/@me"))
-        .respond_with(ResponseTemplate::new(307).insert_header("location", destination.uri()))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let failure = adapter
-        .start_authentication(StartAuthenticationRequest {
-            credentials: Credentials::for_testing(vec![]),
-            method: "token".into(),
-            values: input("access_token", "synthetic-secret"),
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(failure.code, "myanimelist_unavailable");
-    assert!(!format!("{failure:?}").contains("synthetic-secret"));
+    for (response, code) in [
+        (
+            ResponseTemplate::new(307).insert_header("location", destination.uri()),
+            "myanimelist_unavailable",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_bytes(vec![b'x'; 4 * 1024 * 1024 + 1]),
+            "response_limit",
+        ),
+    ] {
+        Mock::given(path("/v2/users/@me"))
+            .respond_with(response)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let failure = adapter
+            .start_authentication(StartAuthenticationRequest {
+                credentials: Credentials::for_testing(vec![]),
+                method: "token".into(),
+                values: input("access_token", "synthetic-secret"),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, code);
+        assert!(!format!("{failure:?}").contains("synthetic-secret"));
+    }
     assert!(destination.received_requests().await.unwrap().is_empty());
 }
 

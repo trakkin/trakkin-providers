@@ -5,10 +5,11 @@ use std::{
 
 use reqwest::{RequestBuilder, Response, StatusCode, Url, header};
 use serde::de::DeserializeOwned;
-use trakkin_provider_sdk::http::retry_after;
+use trakkin_provider_sdk::http::{bounded_body, retry_after};
 
 use super::{Error, Result};
 
+const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const API: &str = "https://api.myanimelist.net";
 const OAUTH: &str = "https://myanimelist.net/v1/oauth2/token";
@@ -81,7 +82,7 @@ pub(super) async fn decode<T: DeserializeOwned>(response: Response) -> Result<T>
         status if !status.is_success() => return Err(Error::Unavailable),
         _ => (),
     }
-    let bytes = response.bytes().await?;
+    let bytes = bounded_body(response, MAX_RESPONSE_BYTES, Error::ResponseTooLarge).await?;
     serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
 }
 

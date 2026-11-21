@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use trakkin_provider_sdk::control::model::{
     ConnectionConfiguration, Credentials, CredentialsError, Revision, SecretPatch, Secrets,
 };
+use trakkin_provider_sdk::http::bounded_body;
 
 use crate::model::{Domain, ListStatus, Media, Page, Viewer};
 
@@ -35,6 +36,7 @@ pub enum Error {
     RateLimited(Duration),
     Transport,
     Unavailable,
+    ResponseTooLarge,
     InvalidResponse,
 }
 
@@ -138,7 +140,7 @@ impl Client {
             response.status(),
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
         ) {
-            let bytes = response.bytes().await?;
+            let bytes = bounded_body(response, 16 * 1024, Error::ResponseTooLarge).await?;
             let reason = serde_json::from_slice::<OAuthRejection>(&bytes).ok();
             return Err(match reason.as_ref().map(|r| r.error.as_str()) {
                 Some("invalid_client" | "unauthorized_client") => Error::OAuthClientRejected,
@@ -337,9 +339,12 @@ impl Session {
                 self.renew(revision).await?;
                 Ok(Save::CredentialsRenewed)
             }
-            Err(error @ (Error::Transport | Error::Unavailable | Error::InvalidResponse)) => {
-                Ok(Save::Uncertain(error))
-            }
+            Err(
+                error @ (Error::Transport
+                | Error::Unavailable
+                | Error::ResponseTooLarge
+                | Error::InvalidResponse),
+            ) => Ok(Save::Uncertain(error)),
             Err(error) => Err(error),
         }
     }

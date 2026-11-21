@@ -56,6 +56,11 @@ impl From<Error> for Failure {
                 "myanimelist_unavailable",
                 "MyAnimeList is unavailable",
             ),
+            Error::ResponseTooLarge => Failure::coded(
+                InvalidData,
+                "response_limit",
+                "MyAnimeList response exceeds the size limit",
+            ),
             Error::InvalidResponse => Failure::coded(
                 InvalidData,
                 "invalid_myanimelist_response",

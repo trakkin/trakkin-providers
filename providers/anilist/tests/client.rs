@@ -98,7 +98,7 @@ async fn library_pages_keep_null_state_unknown_and_validate_owner_and_completion
 }
 
 #[tokio::test]
-async fn redirects_fail_without_forwarding_authorization() {
+async fn redirects_and_oversized_bodies_fail_without_forwarding_authorization() {
     let destination = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
@@ -112,6 +112,12 @@ async fn redirects_fail_without_forwarding_authorization() {
         .await;
     let client = AniListClient::with_endpoint("synthetic-secret", &server.uri()).unwrap();
     assert_eq!(client.viewer().await, Err(AniListError::Http(307)));
+    server.reset().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'x'; 16 * 1024 * 1024 + 1]))
+        .mount(&server)
+        .await;
+    assert_eq!(client.viewer().await, Err(AniListError::ResponseTooLarge));
     for endpoint in [
         "https://unrelated.example/graphql",
         "http://anilist.co",
