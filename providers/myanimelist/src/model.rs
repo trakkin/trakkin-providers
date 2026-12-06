@@ -17,6 +17,7 @@ pub enum Axis {
 pub struct Viewer {
     pub id: u32,
     pub name: String,
+    pub picture: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -44,12 +45,19 @@ pub struct Media {
     pub media_type: Option<String>,
     pub synopsis: Option<String>,
     pub start_date: Option<String>,
+    pub main_picture: Option<Picture>,
     #[serde(default)]
     pub genres: Vec<Genre>,
     pub num_episodes: Option<u32>,
     pub num_volumes: Option<u32>,
     pub num_chapters: Option<u32>,
     pub my_list_status: Option<ListStatus>,
+}
+
+#[derive(Deserialize)]
+pub struct Picture {
+    pub large: Option<String>,
+    pub medium: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,7 +125,7 @@ impl Domain {
         let flag = self.repeat_flag();
         let repeats = self.repeat_count();
         format!(
-            "id,title,synopsis,start_date,genres,media_type,status,{totals},\
+            "id,title,main_picture,synopsis,start_date,genres,media_type,status,{totals},\
              {status}{{status,score,{progress},{flag},{repeats},start_date,finish_date,comments,updated_at}}"
         )
     }

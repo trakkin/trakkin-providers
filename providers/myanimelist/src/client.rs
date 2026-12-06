@@ -166,7 +166,7 @@ impl Client {
         let request = self
             .http
             .get(format!("{}/v2/users/@me", self.api))
-            .query(&[("fields", "id,name")])
+            .query(&[("fields", "id,name,picture")])
             .bearer_auth(&credentials.access_token);
         let viewer: Viewer = match self.json(request, READ_BUDGET).await {
             Err(Error::NotFound) => return Err(Error::InvalidResponse),

@@ -134,7 +134,8 @@ async fn oauth_validates_callback_and_refreshes_expired_credentials_on_open() {
     for token in ["first", "second"] {
         let owner = json!({
             "id": 9,
-            "name": "Owner"
+            "name": "Owner",
+            "picture": "https://cdn.myanimelist.net/images/userimages/9.jpg"
         });
         Mock::given(method("GET"))
             .and(path("/v2/users/@me"))
@@ -189,6 +190,7 @@ async fn oauth_validates_callback_and_refreshes_expired_credentials_on_open() {
     );
     let opened = adapter.open_connection(config).await.unwrap();
     assert_eq!(opened.accounts, accounts);
+    assert_eq!(opened.artwork[0].kind.name, "icon");
     for (name, token) in [("refresh_token", "refresh-2"), ("access_token", "second")] {
         assert!(credentials.current().values.contains(&SecretValue {
             key: name.into(),
@@ -449,7 +451,7 @@ async fn credentials_are_not_forwarded_on_redirects_and_oversized_responses_are_
 }
 
 #[tokio::test]
-async fn token_authentication_does_not_leak_credentials() {
+async fn token_authentication_does_not_leak_credentials_or_follow_untrusted_artwork() {
     let server = MockServer::start().await;
     let adapter = adapter(&server);
     let request = |token| StartAuthenticationRequest {
@@ -471,7 +473,9 @@ async fn token_authentication_does_not_leak_credentials() {
     assert!(failure.message.contains("access token"));
     assert!(!format!("{failure:?}").contains("synthetic-secret"));
     Mock::given(header("authorization", "Bearer valid-token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":4,"name":"User"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"id":4,"name":"User","picture":format!("{}/images/profile.png", server.uri())}),
+        ))
         .expect(2)
         .mount(&server)
         .await;
@@ -486,5 +490,15 @@ async fn token_authentication_does_not_leak_credentials() {
         credentials: credentials.clone(),
     };
     assert_eq!(credentials.current().values.len(), 1);
-    adapter.open_connection(config).await.unwrap();
+    let opened = adapter.open_connection(config).await.unwrap();
+    let result = adapter
+        .read_asset(ReadAssetRequest {
+            owner: AssetOwner::Connection,
+            asset_key: opened.artwork[0].key.clone(),
+            maximum_bytes: 1024,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(result.kind, FailureKind::InvalidInput);
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
 }

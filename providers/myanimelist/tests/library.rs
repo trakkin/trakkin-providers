@@ -124,7 +124,8 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     let tracked = json!({
         "node": {
             "id": 23, "title": "Series", "media_type": "tv", "status": "finished_airing",
-            "num_episodes": 12, "start_date": "2020-04", "genres": [{"name": "Drama"}]
+            "num_episodes": 12, "start_date": "2020-04", "genres": [{"name": "Drama"}],
+            "main_picture": {"large": "https://cdn.myanimelist.net/images/anime/2.jpg"}
         },
         "list_status": {
             "status": "watching", "score": 7, "num_watched_episodes": 3, "comments": "Pick up here",
@@ -172,6 +173,7 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     );
     assert_eq!(item.extents[0].count, 12);
     assert!(item.extents[0].complete);
+    assert_eq!(item.artwork[0].kind, "poster");
     assert_eq!(item.capability_profile, capabilities.id);
     assert_eq!(
         item.metadata["type"].values[0].value,

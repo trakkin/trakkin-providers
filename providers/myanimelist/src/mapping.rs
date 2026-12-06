@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{
     common::{CalendarDate, ScalarValue},
     library::{
-        self, ContentAddress, Extent, Item, Key, MetadataField, Observation, Result, State, Status,
-        field, moment, value,
+        self, Artwork, ContentAddress, Extent, Item, Key, MetadataField, Observation, Result,
+        State, Status, field, moment, value,
     },
 };
 
@@ -94,11 +94,26 @@ pub fn item(domain: Domain, media: &Media, entry: Option<&ListStatus>) -> Result
             });
         }
     }
+    let mut artwork = Vec::new();
+    if let Some(picture) = &media.main_picture {
+        for (role, url) in [
+            ("poster", picture.large.as_ref().or(picture.medium.as_ref())),
+            ("thumbnail", picture.medium.as_ref()),
+        ] {
+            if let Some(url) = url.filter(|url| !url.is_empty()) {
+                artwork.push(Artwork {
+                    key: Some(key(format!("{slug}:{}:{url}", media.id))),
+                    kind: role.into(),
+                });
+            }
+        }
+    }
     Ok(Item {
         key: media.id.to_string(),
         capability_profile: domain.profile_id().into(),
         title: media.title.clone(),
         metadata: metadata(domain, media),
+        artwork,
         addresses,
         extents,
         state: Some(state(domain, entry)?),

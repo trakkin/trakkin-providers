@@ -6,7 +6,7 @@ use std::{
 use reqwest::{RequestBuilder, Response, StatusCode, Url, header};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
-use trakkin_provider_sdk::http::{bounded_body, retry_after};
+use trakkin_provider_sdk::http::{bounded_body, content_type, retry_after};
 use trakkin_provider_sdk::library::remaining_budget;
 
 use super::{Error, Result};
@@ -101,6 +101,20 @@ impl Client {
             return Err(Error::RateLimited(delay));
         }
         Ok(response)
+    }
+
+    pub async fn artwork(&self, url: Url, limit: u64) -> Result<(Vec<u8>, String)> {
+        let response = self.http.get(url).send().await?;
+        if !response.status().is_success() {
+            return Err(Error::Unavailable);
+        }
+        let content_type = content_type(response.headers())
+            .unwrap_or_default()
+            .to_owned();
+        Ok((
+            bounded_body(response, limit, Error::ResponseTooLarge).await?,
+            content_type,
+        ))
     }
 }
 
