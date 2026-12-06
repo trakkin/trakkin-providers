@@ -13,7 +13,7 @@ fn kind(error: &PlexError) -> FailureKind {
         PlexError::Response(StatusCode::UNAUTHORIZED) => FailureKind::Authentication,
         PlexError::Response(StatusCode::FORBIDDEN) => FailureKind::Permission,
         PlexError::Response(status) if status.is_server_error() => FailureKind::Unavailable,
-        PlexError::InvalidBaseUrl => FailureKind::InvalidInput,
+        PlexError::InvalidBaseUrl | PlexError::AssetTooLarge => FailureKind::InvalidInput,
         _ => FailureKind::InvalidData,
     }
 }
@@ -78,6 +78,26 @@ pub(super) fn operation_failure(kind: FailureKind, code: &str, message: &str) ->
     Failure {
         retry: FailureRetryAdvice::NotRetryable,
         ..Failure::coded(kind, code, message)
+    }
+}
+
+pub(super) fn asset_source_failure(error: SourceError) -> Failure {
+    match error {
+        SourceError::InvalidKey => operation_failure(
+            FailureKind::InvalidInput,
+            "invalid_source_key",
+            "The Plex source key is invalid.",
+        ),
+        SourceError::Unknown => operation_failure(
+            FailureKind::InvalidInput,
+            "source_not_found",
+            "The Plex source is unknown.",
+        ),
+        SourceError::Native(error) => plex_failure(
+            &error,
+            "source_refresh_failed",
+            "The Plex library could not be refreshed.",
+        ),
     }
 }
 

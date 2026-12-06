@@ -128,6 +128,7 @@ impl ProviderControl for MyAnimeListAdapter {
     ) -> ControlResult<OpenConnectionResult> {
         let session = Session::connect(self.client.clone(), config).await?;
         let result = OpenConnectionResult {
+            artwork: Vec::new(),
             accounts: vec![account(&session.viewer)],
         };
         *self.session.write().await = Some(Arc::new(session));
@@ -148,6 +149,8 @@ impl ProviderControl for MyAnimeListAdapter {
                         name: domain.slug().into(),
                     },
                     availability: SourceAvailability::Available,
+                    capabilities: SourceCapabilities::default(),
+                    artwork: Vec::new(),
                 })
                 .collect(),
         })

@@ -238,7 +238,10 @@ impl ProviderControl for AniListAdapter {
         let viewer = client.viewer().await.map_err(native_failure)?;
         let accounts = vec![account(&viewer)];
         *self.session.write().await = Some(Session { client, viewer });
-        Ok(OpenConnectionResult { accounts })
+        Ok(OpenConnectionResult {
+            artwork: Vec::new(),
+            accounts,
+        })
     }
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
@@ -247,6 +250,7 @@ impl ProviderControl for AniListAdapter {
             sources: MediaDomain::ALL
                 .into_iter()
                 .map(|domain| SourceSnapshot {
+                    artwork: Vec::new(),
                     key: library_key(domain, session.viewer.id),
                     account_key: account(&session.viewer).key,
                     display_name: domain.display_name().into(),
@@ -255,6 +259,7 @@ impl ProviderControl for AniListAdapter {
                         name: domain.slug().into(),
                     },
                     availability: SourceAvailability::Available,
+                    capabilities: SourceCapabilities::default(),
                 })
                 .collect(),
         })

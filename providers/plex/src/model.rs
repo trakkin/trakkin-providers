@@ -51,6 +51,9 @@ pub struct LibrarySection {
     pub media_type: String,
     #[serde(default)]
     pub updated_at: i64,
+    pub composite: Option<String>,
+    pub thumb: Option<String>,
+    pub art: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -87,6 +90,8 @@ pub struct MediaItem {
     pub parent_title: Option<String>,
     pub grandparent_title: Option<String>,
     pub summary: Option<String>,
+    pub thumb: Option<String>,
+    pub art: Option<String>,
     pub duration: Option<i64>,
     pub added_at: Option<i64>,
     pub updated_at: Option<i64>,

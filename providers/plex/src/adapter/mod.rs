@@ -1,4 +1,5 @@
 mod accounts;
+mod assets;
 mod authentication;
 mod community;
 mod configuration;
@@ -22,6 +23,7 @@ use crate::{
     mapping,
     model::{LibrarySection, LibrarySections, ServerInfo},
 };
+use assets::{connection_icon, section_artwork, source_asset_capabilities};
 use authentication::PendingAuthentication;
 use configuration::{PlexSettings, field_problem};
 use errors::{open_connection_failure, operation_failure, plex_failure};
@@ -183,11 +185,16 @@ impl PlexAdapter {
 
     fn source_snapshot(connection: &PlexConnection, section: LibrarySection) -> SourceSnapshot {
         SourceSnapshot {
+            artwork: section_artwork(&section)
+                .into_iter()
+                .map(|(asset, _)| asset)
+                .collect(),
             key: mapping::source_key(&section.key),
             account_key: connection.account_key(),
             display_name: section.title,
             kind: mapping::term(mapping::MEDIA_NAMESPACE, section.media_type),
             availability: SourceAvailability::Available,
+            capabilities: source_asset_capabilities(),
         }
     }
 }
@@ -327,6 +334,7 @@ impl ProviderControl for PlexAdapter {
             "Plex connection opened"
         );
         Ok(OpenConnectionResult {
+            artwork: vec![connection_icon()],
             accounts: vec![account],
         })
     }
@@ -356,6 +364,11 @@ impl ProviderControl for PlexAdapter {
             "Plex sources discovered"
         );
         Ok(DiscoverSourcesResult { sources })
+    }
+
+    async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
+        self.read_asset_content(request.owner, request.asset_key, request.maximum_bytes)
+            .await
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {

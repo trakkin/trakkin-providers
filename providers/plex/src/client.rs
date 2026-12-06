@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use reqwest::{Method, StatusCode, redirect::Policy};
 use serde::de::DeserializeOwned;
-use trakkin_provider_sdk::http::{bounded_body, retry_after_seconds};
+use trakkin_provider_sdk::http::{bounded_body, content_type, retry_after_seconds};
 use url::Url;
 
 use crate::{PRODUCT_NAME, model::MediaContainerEnvelope};
@@ -13,6 +13,7 @@ const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Clone)]
 pub struct PlexClient {
     http: reqwest::Client,
+    public_http: reqwest::Client,
     base_url: Url,
     token: Option<String>,
     client_identifier: String,
@@ -28,6 +29,8 @@ pub enum PlexError {
     InvalidBaseUrl,
     #[error("Plex returned a request path outside the configured server origin")]
     InvalidPath,
+    #[error("Plex returned an invalid public asset URL")]
+    InvalidAssetUrl,
     #[error("Plex request failed")]
     Transport(#[source] reqwest::Error),
     #[error("Plex returned HTTP status {0}")]
@@ -38,6 +41,10 @@ pub enum PlexError {
     InvalidXml,
     #[error("Plex response exceeds the size limit")]
     ResponseTooLarge,
+    #[error("Plex asset exceeds the requested size limit")]
+    AssetTooLarge,
+    #[error("Plex item does not expose the requested asset")]
+    AssetNotFound,
 }
 
 impl PlexClient {
@@ -51,8 +58,13 @@ impl PlexClient {
             .timeout(REQUEST_TIMEOUT)
             .redirect(Policy::none())
             .build()?;
+        let public_http = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(Policy::none())
+            .build()?;
         Ok(Self {
             http,
+            public_http,
             base_url,
             token,
             client_identifier: client_identifier.into(),
@@ -143,14 +155,35 @@ impl PlexClient {
         Ok(())
     }
 
+    pub async fn get_bytes(
+        &self,
+        path: &str,
+        maximum_bytes: u64,
+    ) -> Result<(Vec<u8>, String), PlexError> {
+        let request = match public_asset_url(path)? {
+            Some(url) => self
+                .public_http
+                .get(url)
+                .header(reqwest::header::ACCEPT, "image/*"),
+            None => self.request(Method::GET, path)?,
+        };
+        let response = send(request).await?;
+        let content_type = content_type(response.headers())
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let content = bounded_body(response, maximum_bytes, PlexError::AssetTooLarge).await?;
+        Ok((content, content_type))
+    }
+
     fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder, PlexError> {
-        let url = self
+        let mut url = self
             .base_url
             .join(path.trim_start_matches('/'))
             .map_err(|_| PlexError::InvalidPath)?;
         if url.origin() != self.base_url.origin() {
             return Err(PlexError::InvalidPath);
         }
+        remove_plex_token(&mut url);
         let mut request = self
             .http
             .request(method, url)
@@ -187,9 +220,12 @@ impl PlexError {
             | Self::Transport(_)
             | Self::InvalidBaseUrl
             | Self::InvalidPath
+            | Self::InvalidAssetUrl
             | Self::Decode(_)
             | Self::InvalidXml
-            | Self::ResponseTooLarge => None,
+            | Self::ResponseTooLarge
+            | Self::AssetTooLarge
+            | Self::AssetNotFound => None,
         }
     }
 }
@@ -214,6 +250,34 @@ async fn decode_response<T: DeserializeOwned>(
         &bounded_body(response, maximum_bytes, PlexError::ResponseTooLarge).await?,
     )
     .map_err(PlexError::Decode)
+}
+
+fn public_asset_url(path: &str) -> Result<Option<Url>, PlexError> {
+    let Ok(mut url) = Url::parse(path) else {
+        return Ok(None);
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(PlexError::InvalidAssetUrl);
+    }
+    remove_plex_token(&mut url);
+    Ok(Some(url))
+}
+
+fn remove_plex_token(url: &mut Url) {
+    let query = url
+        .query_pairs()
+        .filter(|(key, _)| !key.eq_ignore_ascii_case("X-Plex-Token"))
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect::<Vec<_>>();
+    url.set_query(None);
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
 }
 
 pub fn normalize_base_url(value: &str) -> Result<Url, PlexError> {

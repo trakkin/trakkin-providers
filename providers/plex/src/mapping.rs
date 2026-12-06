@@ -41,10 +41,14 @@ pub fn source_key(section_key: &str) -> Key {
 }
 
 pub fn parse_source_key(value: &Key) -> Option<&str> {
+    parse_prefixed_key(value, "library:")
+}
+
+fn parse_prefixed_key<'a>(value: &'a Key, prefix: &str) -> Option<&'a str> {
     if value.namespace != KEY_NAMESPACE {
         return None;
     }
-    value.value.strip_prefix("library:")
+    value.value.strip_prefix(prefix)
 }
 
 pub fn term(namespace: &str, name: impl Into<String>) -> Term {
@@ -106,6 +110,20 @@ pub(crate) fn item(
         );
     }
 
+    let mut assets = Vec::new();
+    if non_empty(item.thumb.as_deref()).is_some() {
+        assets.push(library::Artwork {
+            key: Some(key("asset:poster")),
+            kind: "poster".into(),
+        });
+    }
+    if non_empty(item.art.as_deref()).is_some() {
+        assets.push(library::Artwork {
+            key: Some(key("asset:backdrop")),
+            kind: "backdrop".into(),
+        });
+    }
+
     let addresses = addresses(item, server);
     let alternates = alternates(item, ordered);
     let capabilities = Capabilities::for_item(&item.media_type);
@@ -119,8 +137,9 @@ pub(crate) fn item(
         metadata: fields,
         addresses,
         alternates,
+        artwork: assets,
+        extents: Vec::new(),
         state: Some(state),
-        ..Default::default()
     }
 }
 
@@ -481,6 +500,14 @@ fn provider_revision<'a>(
     hex::encode(hash.finalize())
 }
 
+pub fn asset_kind(asset_key: &Key) -> Option<&str> {
+    let value = parse_prefixed_key(asset_key, "asset:")?;
+    match value {
+        "poster" | "backdrop" => Some(value),
+        _ => None,
+    }
+}
+
 fn display_name(item: &MediaItem) -> String {
     let rating_key = display_part(&item.rating_key).unwrap_or_else(|| "unknown".to_owned());
     let title =
@@ -518,6 +545,10 @@ fn display_text(value: String) -> Option<String> {
         .collect::<String>();
     let value = value.trim();
     (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
