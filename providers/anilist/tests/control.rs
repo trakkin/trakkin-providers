@@ -1,12 +1,25 @@
 use std::time::Duration;
 
 use serde_json::json;
+use tokio::process::Command;
 use trakkin_provider_anilist::{AniListAdapter, mapping};
 use trakkin_provider_sdk::control::{ProviderControl, model::*};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{body_partial_json, method},
 };
+
+#[tokio::test]
+async fn packaged_provider_accepts_a_session_before_sign_in() {
+    let metadata: toml::Table = toml::from_str(include_str!("../provider.toml")).unwrap();
+    trakkin_provider_sdk::testing::check(
+        &mut Command::new(env!("CARGO_BIN_EXE_trakkin-provider-anilist")),
+        metadata["id"].as_str().unwrap(),
+        metadata["version"].as_str().unwrap(),
+    )
+    .await
+    .unwrap();
+}
 
 fn token_configuration() -> ConnectionConfiguration {
     ConnectionConfiguration {

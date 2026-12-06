@@ -6,6 +6,7 @@ use std::{
 
 use reqwest::Url;
 use serde_json::json;
+use tokio::process::Command;
 use trakkin_provider_myanimelist::MyAnimeListAdapter;
 use trakkin_provider_sdk::{
     control::{ProviderControl, model::*},
@@ -53,6 +54,18 @@ async fn start(adapter: &MyAnimeListAdapter) -> (String, HashMap<String, String>
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     (progress.authentication_id, params)
+}
+
+#[tokio::test]
+async fn packaged_provider_accepts_a_session_before_sign_in() {
+    let metadata: toml::Table = toml::from_str(include_str!("../provider.toml")).unwrap();
+    trakkin_provider_sdk::testing::check(
+        &mut Command::new(env!("CARGO_BIN_EXE_trakkin-provider-myanimelist")),
+        metadata["id"].as_str().unwrap(),
+        metadata["version"].as_str().unwrap(),
+    )
+    .await
+    .unwrap();
 }
 
 #[test]

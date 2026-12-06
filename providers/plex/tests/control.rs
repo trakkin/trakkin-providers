@@ -1,4 +1,5 @@
 use serde_json::json;
+use tokio::process::Command;
 use trakkin_provider_plex::PlexAdapter;
 use trakkin_provider_sdk::control::{Failure, ProviderControl, model::*};
 use wiremock::{
@@ -14,6 +15,18 @@ fn configuration(key: &str, text: &str) -> ConfigurationValue {
         key: key.to_owned(),
         value: ScalarValue::Text(text.to_owned()),
     }
+}
+
+#[tokio::test]
+async fn packaged_provider_accepts_a_session_before_sign_in() {
+    let metadata: toml::Table = toml::from_str(include_str!("../provider.toml")).unwrap();
+    trakkin_provider_sdk::testing::check(
+        &mut Command::new(env!("CARGO_BIN_EXE_trakkin-provider-plex")),
+        metadata["id"].as_str().unwrap(),
+        metadata["version"].as_str().unwrap(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
