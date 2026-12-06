@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{
     common::ScalarValue,
-    library::{self, Extent, Key, MetadataField, Status, field, value},
+    library::{self, Artwork, Extent, Key, MetadataField, Status, field, value},
 };
 
 use crate::model::{ListEntry, Media as NativeMedia};
@@ -60,6 +60,10 @@ pub fn reference(id: u32) -> String {
 
 pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
+}
+
+pub fn media_key(id: u32) -> Key {
+    Key::new(ANILIST, id.to_string())
 }
 
 fn plain_description(description: &str) -> Option<String> {
@@ -251,6 +255,31 @@ pub(crate) fn item(
             ),
         );
     }
+    let cover = native.cover_image.as_ref().and_then(|cover| {
+        cover
+            .extra_large
+            .as_ref()
+            .or(cover.large.as_ref())
+            .or(cover.medium.as_ref())
+    });
+    let thumbnail = native
+        .cover_image
+        .as_ref()
+        .and_then(|cover| cover.medium.as_ref());
+    let artwork = [
+        ("poster", cover),
+        ("thumbnail", thumbnail),
+        ("banner", native.banner_image.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(kind, url)| {
+        let url = url.filter(|url| !url.is_empty())?;
+        Some(Artwork {
+            key: Some(Key::new("anilist", format!("artwork:{kind}:{url}"))),
+            kind: kind.into(),
+        })
+    })
+    .collect();
     let addresses = identity(&reference, domain);
     let alternates = native
         .id_mal
@@ -264,6 +293,7 @@ pub(crate) fn item(
         metadata,
         addresses,
         alternates,
+        artwork,
         extents,
         state: Some(state(domain, entry)),
         ..Default::default()

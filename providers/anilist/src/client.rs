@@ -11,7 +11,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use trakkin_provider_sdk::http::{bounded_body, retry_after_seconds};
+use trakkin_provider_sdk::http::{bounded_body, content_type, retry_after_seconds};
 
 use crate::model::{
     CollectionData, ListEntry, Media, MediaData, SavedEntryData, Viewer, ViewerData,
@@ -306,6 +306,43 @@ impl AniListClient {
             return Err(AniListError::InvalidResponse);
         }
         Ok(entry)
+    }
+
+    pub async fn read_artwork(
+        &self,
+        value: &str,
+        maximum_bytes: u64,
+    ) -> Result<(Vec<u8>, String), AniListError> {
+        let url = Url::parse(value).map_err(|_| AniListError::Configuration)?;
+        if url.scheme() != "https"
+            || url.host_str() != Some("s4.anilist.co")
+            || url.port_or_known_default() != Some(443)
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(AniListError::Configuration);
+        }
+        let response = self
+            .client
+            .get(url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(AniListError::Http(response.status().as_u16()));
+        }
+        let content_type = content_type(response.headers())
+            .unwrap_or_default()
+            .to_owned();
+        if !matches!(
+            content_type.as_str(),
+            "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+        ) {
+            return Err(AniListError::InvalidResponse);
+        }
+        let content = bounded_body(response, maximum_bytes, AniListError::ResponseTooLarge).await?;
+        Ok((content, content_type))
     }
 
     pub(crate) async fn execute<T: DeserializeOwned>(

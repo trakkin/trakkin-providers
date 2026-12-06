@@ -2,6 +2,11 @@ query ViewerIdentity {
   Viewer {
     id
     name
+    avatar {
+      large
+      medium
+    }
+    bannerImage
     mediaListOptions {
       animeList {
         customLists

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use serde_json::json;
-use trakkin_provider_anilist::AniListAdapter;
+use trakkin_provider_anilist::{AniListAdapter, mapping};
 use trakkin_provider_sdk::control::{ProviderControl, model::*};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -136,4 +136,57 @@ async fn rejected_tokens_produce_structured_safe_authentication_failures() {
         .unwrap_err();
     assert_eq!(error.kind, FailureKind::Authentication);
     assert!(!format!("{error:?}").contains("synthetic-secret"));
+}
+
+#[tokio::test]
+async fn read_asset_checks_the_owner_and_rejects_an_untrusted_artwork_host() {
+    let server = MockServer::start().await;
+    let artwork_url = format!("{}/avatar.png", server.uri());
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": {"Viewer": {"id": 20, "name": "Owner", "avatar": {"large": artwork_url}}}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let adapter = AniListAdapter::with_endpoint(server.uri());
+    let opened = adapter
+        .open_connection(token_configuration())
+        .await
+        .unwrap();
+    let asset_key = opened.artwork[0].key.clone();
+    let request = |owner, asset_key| ReadAssetRequest {
+        owner,
+        asset_key,
+        maximum_bytes: 1024,
+    };
+    for (owner, asset_key) in [
+        (
+            AssetOwner::Connection,
+            mapping::key("artwork:icon:unregistered"),
+        ),
+        (
+            AssetOwner::Source(mapping::key("anime:20")),
+            asset_key.clone(),
+        ),
+        (
+            AssetOwner::Item {
+                source: mapping::key("anime:21"),
+                entity: mapping::media_key(1),
+            },
+            asset_key.clone(),
+        ),
+    ] {
+        let error = adapter
+            .read_asset(request(owner, asset_key))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_artwork_owner");
+    }
+    let error = adapter
+        .read_asset(request(AssetOwner::Connection, asset_key))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid_configuration");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

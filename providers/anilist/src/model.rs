@@ -8,6 +8,8 @@ pub struct Viewer {
     pub id: u32,
     pub name: String,
     pub media_list_options: Option<ListOptions>,
+    pub avatar: Option<UserAvatar>,
+    pub banner_image: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -21,6 +23,12 @@ pub struct ListOptions {
 #[serde(rename_all = "camelCase")]
 pub struct TypeOptions {
     pub custom_lists: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+pub struct UserAvatar {
+    pub large: Option<String>,
+    pub medium: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -69,6 +77,16 @@ pub struct Media {
     pub format: Option<String>,
     pub season_year: Option<u32>,
     pub duration: Option<u32>,
+    pub cover_image: Option<CoverImage>,
+    pub banner_image: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverImage {
+    pub extra_large: Option<String>,
+    pub large: Option<String>,
+    pub medium: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

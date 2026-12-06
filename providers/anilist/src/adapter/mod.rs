@@ -1,3 +1,4 @@
+mod assets;
 mod errors;
 mod history;
 mod library;
@@ -17,6 +18,7 @@ use crate::{
     mapping::{self, MediaDomain},
     model::Viewer,
 };
+use assets::{source_asset_capabilities, viewer_artwork};
 use errors::{native_failure, operation_failure};
 
 const ACCESS_TOKEN: &str = "access_token";
@@ -237,11 +239,9 @@ impl ProviderControl for AniListAdapter {
             AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| invalid_token())?;
         let viewer = client.viewer().await.map_err(native_failure)?;
         let accounts = vec![account(&viewer)];
+        let artwork = viewer_artwork(&viewer);
         *self.session.write().await = Some(Session { client, viewer });
-        Ok(OpenConnectionResult {
-            artwork: Vec::new(),
-            accounts,
-        })
+        Ok(OpenConnectionResult { artwork, accounts })
     }
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
@@ -259,10 +259,15 @@ impl ProviderControl for AniListAdapter {
                         name: domain.slug().into(),
                     },
                     availability: SourceAvailability::Available,
-                    capabilities: SourceCapabilities::default(),
+                    capabilities: source_asset_capabilities(),
                 })
                 .collect(),
         })
+    }
+
+    async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
+        self.read_asset_content(request.owner, request.asset_key, request.maximum_bytes)
+            .await
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {

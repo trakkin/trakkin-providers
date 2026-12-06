@@ -12,6 +12,12 @@ query ResolveMedia($id: Int, $idMal: Int, $type: MediaType) {
     format
     seasonYear
     duration
+    coverImage {
+      extraLarge
+      large
+      medium
+    }
+    bannerImage
     title {
       userPreferred
       romaji
