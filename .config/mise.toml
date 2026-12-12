@@ -19,12 +19,15 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
 "aqua:evilmartians/lefthook" = "2.2.2"
+"aqua:jdx/jactionlint" = "2.5.0"
+"aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:oras-project/oras" = "1.3.6"
 "aqua:pnpm/pnpm" = "12.8.1"
 "aqua:sourcemeta/jsonschema" = "16.9.0"
 "cargo:cargo-edit" = "0.13.13"
 "core:node" = "26.10.0"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"npm:actions-up" = "1.21.0"
 "npm:oxfmt" = "0.75.0"
 
 [task_templates.registry]
@@ -39,7 +42,7 @@ run = { task = "//release:cli", args = ["build"] }
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", ":check:metadata", "//...:check"]
+depends = [":check:config", ":check:metadata", ":check:workflows", "//...:check"]
 
 [tasks."check:config"]
 description = "Check configuration formatting"
@@ -52,6 +55,10 @@ depends = [":check:config", "//...:check:format"]
 [tasks."check:metadata"]
 description = "Check the provider schema and manifests"
 run = { task = "//release:cli", args = ["check"] }
+
+[tasks."check:workflows"]
+description = "Check GitHub Actions workflows"
+run = "jactionlint --profile correctness"
 
 [tasks.clean]
 description = "Remove build output and generated files"
@@ -121,8 +128,12 @@ depends = ["//...:test"]
 
 [tasks.update]
 description = "Update project tools and dependencies"
-run = [{ task = ":update:tools" }, { tasks = ["//providers/...:update", "//release:update"] }]
+run = [{ task = ":update:tools" }, { tasks = [":update:workflows", "//providers/...:update", "//release:update"] }]
 
 [tasks."update:tools"]
 description = "Update mise-managed tools"
 run = "mise upgrade --bump"
+
+[tasks."update:workflows"]
+description = "Update and SHA-pin GitHub Actions dependencies"
+run = "actions-up --yes"
