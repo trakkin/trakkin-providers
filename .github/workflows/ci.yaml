@@ -44,3 +44,29 @@ jobs:
       - run: mise run setup
       - run: mise run check
       - run: mise run test
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Verify provider artifacts
+        run: |
+          for manifest in providers/*/provider.toml; do
+            dir=$(dirname "$manifest")
+            dest="$RUNNER_TEMP/$dir"
+            scope="ci-${dir##*/}"
+            docker buildx build --file "$dir/Dockerfile" --target artifact \
+              --cache-from "type=gha,scope=$scope" \
+              --cache-to "type=gha,mode=max,scope=$scope" \
+              --output "type=local,dest=$dest" .
+            test -s "$dest/provider"
+            test -x "$dest/provider"
+            cmp "$manifest" "$dest/provider.toml"
+          done
