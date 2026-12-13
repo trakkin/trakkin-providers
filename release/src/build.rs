@@ -109,7 +109,8 @@ pub fn local(port: NonZeroU16, names: Vec<String>) -> Result<()> {
             metadata.platforms.contains(&platform),
             "provider '{provider}' does not support {platform}"
         );
-        let dir = Path::new("dist/local").join(&provider);
+        let root = Path::new("dist/local").join(&provider);
+        let dir = publish::platform_dir(&root, &platform)?;
         for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
             ensure!(
                 !path.is_symlink(),
@@ -123,7 +124,8 @@ pub fn local(port: NonZeroU16, names: Vec<String>) -> Result<()> {
                 fs::remove_file(file)?;
             }
         }
-        build(&provider, std::slice::from_ref(&platform), &dir)?;
+        let platforms = std::slice::from_ref(&platform);
+        build(&provider, platforms, &dir)?;
         ensure!(
             fs::read_to_string(publish::packaged_metadata(&dir)?)? == metadata.manifest,
             "packaged metadata differs from providers/{provider}/provider.toml"
@@ -136,7 +138,7 @@ pub fn local(port: NonZeroU16, names: Vec<String>) -> Result<()> {
                 "non-executable provider build"
             );
         }
-        let digest = publish::artifact(&repository, &dir, &metadata, commit, created, &platform)?;
+        let digest = publish::artifacts(&repository, &root, commit, created, platforms, true)?;
         println!("  {provider} -> {digest}");
     }
     println!("Provider source: http://{repository}");

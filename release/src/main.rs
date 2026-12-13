@@ -23,6 +23,12 @@ enum Cli {
     Render { path: PathBuf },
     #[command(about = "Validate provider.toml and print its OCI tags and media types")]
     ValidateDocument { path: PathBuf },
+    #[command(about = "Print OCI annotations for a provider.toml manifest")]
+    Annotations {
+        path: PathBuf,
+        revision: String,
+        created_at: String,
+    },
     #[command(about = "Build provider binaries in dist/ for each supported Linux platform")]
     Build { providers: Vec<String> },
     #[command(about = "Build for the Docker host and publish to the local registry")]
@@ -34,6 +40,17 @@ enum Cli {
         )]
         registry_port: NonZeroU16,
         providers: Vec<String>,
+    },
+    #[command(about = "Publish existing builds and print the OCI index digest")]
+    PublishArtifacts {
+        #[arg(long, help = "Use plain HTTP for a loopback registry")]
+        plain_http: bool,
+        repository: String,
+        directory: PathBuf,
+        revision: String,
+        created_at: String,
+        #[arg(required = true)]
+        platforms: Vec<String>,
     },
 }
 
@@ -49,11 +66,38 @@ fn main() -> Result<()> {
         Cli::ValidateDocument { path } => {
             println!("{}", serde_json::to_string(&Metadata::read(&path)?.tags)?);
         }
+        Cli::Annotations {
+            path,
+            revision,
+            created_at,
+        } => {
+            for annotation in Metadata::read(&path)?.annotations(&revision, &created_at)? {
+                println!("{annotation}");
+            }
+        }
         Cli::Build { providers } => build::all(providers)?,
         Cli::PublishLocal {
             registry_port,
             providers,
         } => build::local(registry_port, providers)?,
+        Cli::PublishArtifacts {
+            plain_http,
+            repository,
+            directory,
+            revision,
+            created_at,
+            platforms,
+        } => {
+            let digest = publish::artifacts(
+                &repository,
+                &directory,
+                &revision,
+                &created_at,
+                &platforms,
+                plain_http,
+            )?;
+            println!("{digest}");
+        }
     }
     Ok(())
 }

@@ -5,6 +5,7 @@ use tempfile::tempdir;
 use trakkin_provider_release::PARITY;
 
 const PLEX: &str = include_str!("../../providers/plex/provider.toml");
+const CREATED: &str = "2026-12-05T00:00:00Z";
 
 fn run(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new(env!("CARGO_BIN_EXE_trakkin-providers"))
@@ -133,6 +134,89 @@ fn sources_need_a_dockerfile() {
     run(root, &["check"]).unwrap();
     fs::remove_file(source.join("Dockerfile")).unwrap();
     rejects(root, &["check"], "missing Dockerfile");
+}
+
+#[test]
+fn annotations_preserve_metadata_and_require_utc() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("provider.toml"), PLEX).unwrap();
+    let args = ["annotations", "provider.toml", "test-revision", CREATED];
+    let out = run(root, &args).unwrap();
+    for expected in [
+        "org.opencontainers.image.revision=test-revision",
+        "org.opencontainers.image.created=2026-12-05T00:00:00Z",
+        "dev.trakkin.provider.schema=trakkin.provider/v1",
+        "dev.trakkin.provider.id=dev.trakkin.plex",
+        "dev.trakkin.provider.platforms=[\"linux/amd64\",\"linux/arm64\"]",
+    ] {
+        assert!(
+            out.lines().any(|line| line == expected),
+            "{expected}: {out}"
+        );
+    }
+    rejects(
+        root,
+        &[args[0], args[1], "bad revision", CREATED],
+        "revision is invalid",
+    );
+    rejects(
+        root,
+        &[args[0], args[1], "rev", "2026-12-05T00:00:00+02:00"],
+        "timestamp",
+    );
+}
+
+#[test]
+fn invalid_releases_fail_before_registry_access() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for arch in ["linux_amd64", "linux_arm64"] {
+        let package = root.join(arch);
+        fs::create_dir(&package).unwrap();
+        fs::write(package.join("provider"), "fixture").unwrap();
+        fs::write(package.join("provider.toml"), PLEX).unwrap();
+    }
+    let args = [
+        "publish-artifacts",
+        "127.0.0.1:1/test/providers",
+        ".",
+        "test-revision",
+        CREATED,
+        "linux/amd64",
+        "linux/arm64",
+    ];
+    rejects(root, &args[..6], "does not include every declared platform");
+    let mut invalid = args;
+    invalid[6] = args[5];
+    rejects(root, &invalid, "duplicate platform");
+    invalid[6] = "../other";
+    rejects(root, &invalid, "invalid platform");
+    rejects(
+        root,
+        &[
+            args[0],
+            "--plain-http",
+            "example.invalid:5000/providers",
+            ".",
+            args[3],
+            CREATED,
+            args[5],
+        ],
+        "loopback",
+    );
+    let other = root.join("linux_arm64");
+    fs::write(other.join("provider.toml"), format!("{PLEX}\n")).unwrap();
+    rejects(root, &args, "metadata mismatch");
+    fs::write(other.join("provider.toml"), PLEX).unwrap();
+    fs::write(other.join("provider"), "").unwrap();
+    rejects(root, &args, "missing or invalid");
+    #[cfg(unix)]
+    {
+        fs::remove_file(other.join("provider")).unwrap();
+        std::os::unix::fs::symlink("provider.toml", other.join("provider")).unwrap();
+        rejects(root, &args, "missing or invalid");
+    }
 }
 
 #[test]

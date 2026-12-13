@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use tempfile::TempDir;
+use time::{PrimitiveDateTime, macros::format_description};
 use trakkin_provider_release::{ProviderMetadata, SCHEMA};
 
 use crate::capture;
@@ -109,6 +110,15 @@ impl Metadata {
     }
 
     pub fn annotations(&self, revision: &str, created: &str) -> Result<Vec<String>> {
+        ensure!(
+            !revision.is_empty() && !revision.contains(char::is_whitespace),
+            "revision is invalid"
+        );
+        let timestamp = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
+        ensure!(
+            PrimitiveDateTime::parse(created, timestamp).is_ok(),
+            "created timestamp must be RFC 3339 UTC"
+        );
         let doc = &self.document;
         let mut result = Vec::new();
         let mut image =

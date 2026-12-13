@@ -12,6 +12,14 @@ use trakkin_provider_release::{
 
 use crate::{capture, metadata::Metadata};
 
+pub fn platform_dir(root: &Path, platform: &str) -> Result<PathBuf> {
+    ensure!(
+        matches!(platform, "linux/amd64" | "linux/arm64"),
+        "invalid platform '{platform}'"
+    );
+    Ok(root.join(platform.replace('/', "_")))
+}
+
 pub fn packaged_metadata(dir: &Path) -> Result<PathBuf> {
     ensure!(
         dir.symlink_metadata()?.is_dir(),
@@ -43,19 +51,70 @@ fn digest(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-pub fn artifact(
+pub fn artifacts(
     repository: &str,
-    dir: &Path,
-    metadata: &Metadata,
+    directory: &Path,
     revision: &str,
     created_at: &str,
-    platform: &str,
+    platforms: &[String],
+    plain_http: bool,
 ) -> Result<String> {
+    ensure!(
+        !repository.starts_with('-') && !repository.contains(char::is_whitespace),
+        "invalid repository"
+    );
+    if plain_http {
+        let (host, _) = repository
+            .split_once('/')
+            .context("missing registry repository")?;
+        let (address, port) = host
+            .rsplit_once(':')
+            .context("expected a loopback registry port")?;
+        ensure!(
+            matches!(address, "127.0.0.1" | "localhost" | "[::1]")
+                && port.parse::<u16>().is_ok_and(|p| p > 0),
+            "plain HTTP requires a loopback registry"
+        );
+    }
+    let mut directories = Vec::new();
+    for platform in platforms {
+        let dir = platform_dir(directory, platform)?;
+        ensure!(
+            !directories.contains(&dir),
+            "duplicate platform '{platform}'"
+        );
+        directories.push(dir);
+    }
+    let first = directories.first().context("missing platform")?;
+    let metadata = Metadata::read(&packaged_metadata(first)?)?;
+    if !plain_http {
+        ensure!(
+            platforms.len() == metadata.platforms.len(),
+            "release build does not include every declared platform"
+        );
+    }
+    for (platform, dir) in platforms.iter().zip(&directories) {
+        ensure!(
+            metadata.platforms.contains(platform),
+            "unsupported platform '{platform}'"
+        );
+        ensure!(
+            fs::read_to_string(packaged_metadata(dir)?)? == metadata.manifest,
+            "metadata mismatch for {platform}"
+        );
+    }
     let annotations = metadata.annotations(revision, created_at)?;
-    let annotated = |args: &[&str]| {
+    let oras = |args: &[&str]| {
         let mut cmd = Command::new("oras");
-        cmd.args(args)
-            .args(["--plain-http", "--artifact-type", PROVIDER_ARTIFACT_TYPE]);
+        cmd.args(args);
+        if plain_http {
+            cmd.arg("--plain-http");
+        }
+        cmd
+    };
+    let annotated = |args: &[&str]| {
+        let mut cmd = oras(args);
+        cmd.args(["--artifact-type", PROVIDER_ARTIFACT_TYPE]);
         for annotation in &annotations {
             cmd.arg("--annotation").arg(annotation);
         }
@@ -63,31 +122,34 @@ pub fn artifact(
     };
     let work = tempfile::tempdir()?;
     fs::write(work.path().join("provider.json"), &metadata.json)?;
-    fs::copy(dir.join("provider"), work.path().join("provider"))?;
-    let descriptor = capture(
-        annotated(&["push"])
-            .current_dir(work.path())
-            .args([
-                "--format",
-                "go-template={{.digest}}",
-                "--artifact-platform",
-                platform,
-            ])
-            .arg(format!("{repository}:{}", metadata.tags[platform]))
-            .arg(format!("provider.json:{PROVIDER_METADATA_MEDIA_TYPE}"))
-            .arg(format!("provider:{PROVIDER_BINARY_MEDIA_TYPE}")),
-    )?;
+    let mut refs = Vec::new();
+    for (platform, dir) in platforms.iter().zip(directories) {
+        fs::copy(dir.join("provider"), work.path().join("provider"))?;
+        let descriptor = capture(
+            annotated(&["push"])
+                .current_dir(work.path())
+                .args([
+                    "--format",
+                    "go-template={{.digest}}",
+                    "--artifact-platform",
+                    platform,
+                ])
+                .arg(format!("{repository}:{}", metadata.tags[platform]))
+                .arg(format!("provider.json:{PROVIDER_METADATA_MEDIA_TYPE}"))
+                .arg(format!("provider:{PROVIDER_BINARY_MEDIA_TYPE}")),
+        )?;
+        refs.push(digest(&descriptor)?.to_owned());
+    }
     let index = work.path().join("index.json");
     capture(
         annotated(&["manifest", "index", "create"])
             .arg("--output")
             .arg(&index)
             .arg(repository)
-            .arg(digest(&descriptor)?),
+            .args(refs),
     )?;
     let descriptor = capture(
-        Command::new("oras")
-            .args(["manifest", "push", "--descriptor", "--plain-http"])
+        oras(&["manifest", "push", "--descriptor"])
             .arg(format!("{repository}:{}", metadata.tags["release"]))
             .arg(index),
     )?;
