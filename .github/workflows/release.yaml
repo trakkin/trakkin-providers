@@ -1,0 +1,15 @@
+name: Release providers
+
+on:
+  push:
+    tags:
+      - "providers/*/v*"
+
+permissions: {}
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+      packages: write
+    uses: trakkin/trakkin-providers/.github/workflows/publish.yaml@main

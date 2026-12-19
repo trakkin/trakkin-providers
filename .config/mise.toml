@@ -20,6 +20,7 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 [tools]
 "aqua:evilmartians/lefthook" = "2.2.2"
 "aqua:jdx/jactionlint" = "2.5.0"
+"aqua:jqlang/jq" = "1.8.1"
 "aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:oras-project/oras" = "1.3.6"
 "aqua:pnpm/pnpm" = "12.8.1"

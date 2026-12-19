@@ -124,14 +124,75 @@ fn release_tags_require_a_complete_manifest() {
 }
 
 #[test]
-fn sources_need_a_dockerfile() {
+fn release_tags_bind_the_provider_directory_id_version_and_declared_platforms() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("providers/new-provider");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("Dockerfile"), "FROM scratch AS artifact\n").unwrap();
+    let manifest = source.join("provider.toml");
+    let doc = r#"schema = "trakkin.provider/v1"
+id = "dev.trakkin.new-provider"
+version = "1.2.3-rc.1"
+protocol = "1.0"
+platforms = ["linux/arm64"]
+"#;
+    fs::write(&manifest, doc).unwrap();
+    let args = ["resolve-tag", "--", "providers/new-provider/v1.2.3-rc.1"];
+    let plan: Value = serde_json::from_str(&run(root, &args).unwrap()).unwrap();
+    assert_eq!(plan["provider"], "new-provider");
+    assert_eq!(plan["platforms"], json!(["linux/arm64"]));
+    for (tag, reason) in [
+        ("new-provider/v1.2.3-rc.1", "expected providers/"),
+        ("providers/../v1.2.3", "invalid provider directory"),
+        ("providers/missing/v1.2.3", "missing Dockerfile"),
+        (
+            "providers/new-provider/v1.2.3",
+            "does not match release version",
+        ),
+    ] {
+        rejects(root, &["resolve-tag", "--", tag], reason);
+    }
+    fs::write(
+        manifest,
+        doc.replace("dev.trakkin.new-provider", "dev.trakkin.other"),
+    )
+    .unwrap();
+    rejects(root, &args, "provider ID does not match");
+}
+
+#[test]
+fn sources_need_a_dockerfile_and_the_released_version() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let source = root.join("providers/example");
     fs::create_dir_all(&source).unwrap();
     fs::write(source.join("provider.toml"), PLEX).unwrap();
     fs::write(source.join("Dockerfile"), "FROM scratch AS artifact\n").unwrap();
+    let doc: Value = toml::from_str(PLEX).unwrap();
+    run(
+        root,
+        &[
+            "validate-source",
+            "--",
+            "example",
+            doc["version"].as_str().unwrap(),
+        ],
+    )
+    .unwrap();
     run(root, &["check"]).unwrap();
+    for version in ["wrong", "--help"] {
+        rejects(
+            root,
+            &["validate-source", "--", "example", version],
+            "does not match release version",
+        );
+    }
+    rejects(
+        root,
+        &["validate-source", "../example"],
+        "invalid provider directory",
+    );
     fs::remove_file(source.join("Dockerfile")).unwrap();
     rejects(root, &["check"], "missing Dockerfile");
 }

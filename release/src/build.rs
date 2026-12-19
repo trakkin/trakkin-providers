@@ -37,7 +37,7 @@ fn build(provider: &str, platforms: &[String], destination: &Path) -> Result<()>
 
 pub fn all(names: Vec<String>) -> Result<()> {
     for provider in providers(names)? {
-        let metadata = Metadata::source(&provider)?;
+        let metadata = Metadata::source(&provider, None)?;
         build(
             &provider,
             &metadata.platforms,
@@ -104,7 +104,7 @@ pub fn local(port: NonZeroU16, names: Vec<String>) -> Result<()> {
     wait_for_registry(port)?;
     println!("Publishing {} provider(s) for {platform}", names.len());
     for provider in names {
-        let metadata = Metadata::source(&provider)?;
+        let metadata = Metadata::source(&provider, None)?;
         ensure!(
             metadata.platforms.contains(&platform),
             "provider '{provider}' does not support {platform}"

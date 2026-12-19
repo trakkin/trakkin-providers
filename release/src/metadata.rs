@@ -99,14 +99,37 @@ impl Metadata {
         })
     }
 
-    pub fn source(provider: &str) -> Result<Self> {
+    pub fn from_release_tag(tag: &str) -> Result<(&str, Self)> {
+        let (provider, version) = tag
+            .strip_prefix("providers/")
+            .and_then(|release| release.split_once("/v"))
+            .context("expected providers/<name>/v<version>")?;
+        let metadata = Self::source(provider, Some(version))?;
+        ensure!(
+            metadata.document["id"] == format!("dev.trakkin.{provider}"),
+            "provider ID does not match release tag '{tag}'"
+        );
+        Ok((provider, metadata))
+    }
+
+    pub fn source(provider: &str, expected: Option<&str>) -> Result<Self> {
         check_name(provider)?;
         let dir = Path::new("providers").join(provider);
         ensure!(
             dir.join("Dockerfile").is_file(),
             "missing Dockerfile for {provider}"
         );
-        Self::read(&dir.join("provider.toml"))
+        let metadata = Self::read(&dir.join("provider.toml"))?;
+        let version = metadata.document["version"]
+            .as_str()
+            .context("missing version")?;
+        if let Some(expected) = expected {
+            ensure!(
+                expected == version,
+                "provider version '{version}' does not match release version '{expected}'"
+            );
+        }
+        Ok(metadata)
     }
 
     pub fn annotations(&self, revision: &str, created: &str) -> Result<Vec<String>> {

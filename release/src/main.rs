@@ -19,6 +19,13 @@ use metadata::Metadata;
 enum Cli {
     #[command(about = "Check the public schema and each provider's manifest")]
     Check,
+    #[command(about = "Validate a provider and check its version if supplied")]
+    ValidateSource {
+        provider: String,
+        version: Option<String>,
+    },
+    #[command(about = "Validate a release tag and print the build plan as JSON")]
+    ResolveTag { tag: String },
     #[command(about = "Convert provider.toml to the provider.json file used in the OCI artifact")]
     Render { path: PathBuf },
     #[command(about = "Validate provider.toml and print its OCI tags and media types")]
@@ -59,8 +66,21 @@ fn main() -> Result<()> {
         Cli::Check => {
             metadata::check_schema()?;
             for provider in metadata::providers(Vec::new())? {
-                Metadata::source(&provider)?;
+                Metadata::source(&provider, None)?;
             }
+        }
+        Cli::ValidateSource { provider, version } => {
+            Metadata::source(&provider, version.as_deref())?;
+        }
+        Cli::ResolveTag { tag } => {
+            let (provider, metadata) = Metadata::from_release_tag(&tag)?;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "provider": provider,
+                    "platforms": metadata.platforms
+                })
+            );
         }
         Cli::Render { path } => io::stdout().write_all(&Metadata::read(&path)?.json)?,
         Cli::ValidateDocument { path } => {
