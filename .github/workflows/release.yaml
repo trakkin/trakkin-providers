@@ -11,5 +11,7 @@ jobs:
   publish:
     permissions:
       contents: read
+      attestations: write
+      id-token: write
       packages: write
     uses: trakkin/trakkin-providers/.github/workflows/publish.yaml@main
