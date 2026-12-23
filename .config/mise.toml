@@ -18,18 +18,18 @@ npm.package_manager = "pnpm"
 CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
-"aqua:evilmartians/lefthook" = "2.2.2"
-"aqua:jdx/jactionlint" = "2.5.0"
-"aqua:jqlang/jq" = "1.8.1"
-"aqua:koalaman/shellcheck" = "0.11.0"
-"aqua:oras-project/oras" = "1.3.6"
-"aqua:pnpm/pnpm" = "12.8.1"
-"aqua:sourcemeta/jsonschema" = "16.9.0"
-"cargo:cargo-edit" = "0.13.13"
-"core:node" = "26.10.0"
-"core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
-"npm:actions-up" = "1.21.0"
-"npm:oxfmt" = "0.75.0"
+"aqua:evilmartians/lefthook" = "2.3.3"
+"aqua:jqlang/jq" = "1.8.2"
+"aqua:koalaman/shellcheck" = "0.12.0"
+"aqua:oras-project/oras" = "1.5.0"
+"aqua:pnpm/pnpm" = "12.30.1"
+"aqua:sourcemeta/jsonschema" = "17.3.3"
+"cargo:cargo-edit" = "0.13.14"
+"core:node" = "26.15.1"
+"core:rust" = { version = "1.100.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"github:jdx/arbitre" = "3.1.0"
+"npm:actions-up" = "2.1.0"
+"npm:oxfmt" = "0.83.0"
 
 [task_templates.registry]
 usage = 'arg "[args]..." var_max=0 hide=#true'
@@ -59,7 +59,7 @@ run = { task = "//release:cli", args = ["check"] }
 
 [tasks."check:workflows"]
 description = "Check GitHub Actions workflows"
-run = "jactionlint --profile correctness"
+run = "arbitre --profile correctness"
 
 [tasks.clean]
 description = "Remove build output and generated files"
@@ -107,7 +107,7 @@ if [[ -z $binding ]]; then
     --publish "127.0.0.1:$port:5000" \
     --volume {{vars.id}}:/var/lib/registry \
     --env REGISTRY_STORAGE_DELETE_ENABLED=true \
-    docker.io/library/registry:3.1.1@sha256:1be55279f18a2fe1a74edf2664cac61c1bea305b7b4642dab412e7affdcb3e33
+    docker.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
 elif [[ $binding != "127.0.0.1:$port" ]]; then
   echo "Registry already running on $binding. Run 'mise run stop:registry' before changing ports." >&2
   exit 1
