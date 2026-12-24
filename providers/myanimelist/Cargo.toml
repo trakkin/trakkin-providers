@@ -37,5 +37,5 @@ trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "
 [profile.dev]
 debug = "line-tables-only"
 
-[profile.test]
-debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
