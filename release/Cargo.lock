@@ -59,6 +59,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -630,8 +636,9 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 [[package]]
 name = "trakkin-provider-release"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=ed266cff40a7796c18e0468b7dfe15eb0f6f109f#ed266cff40a7796c18e0468b7dfe15eb0f6f109f"
+source = "git+https://github.com/trakkin/trakkin.git?rev=c8d706592ff6441a8e251f5ddf2c12ce1995e589#c8d706592ff6441a8e251f5ddf2c12ce1995e589"
 dependencies = [
+ "base64",
  "semver",
  "serde",
  "thiserror",

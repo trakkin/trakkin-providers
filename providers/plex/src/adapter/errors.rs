@@ -13,7 +13,7 @@ fn kind(error: &PlexError) -> FailureKind {
         PlexError::Response(StatusCode::UNAUTHORIZED) => FailureKind::Authentication,
         PlexError::Response(StatusCode::FORBIDDEN) => FailureKind::Permission,
         PlexError::Response(status) if status.is_server_error() => FailureKind::Unavailable,
-        PlexError::InvalidBaseUrl | PlexError::AssetTooLarge => FailureKind::InvalidInput,
+        PlexError::InvalidBaseUrl | PlexError::ImageTooLarge => FailureKind::InvalidInput,
         _ => FailureKind::InvalidData,
     }
 }
@@ -81,7 +81,7 @@ pub(super) fn operation_failure(kind: FailureKind, code: &str, message: &str) ->
     }
 }
 
-pub(super) fn asset_source_failure(error: SourceError) -> Failure {
+pub(super) fn image_source_failure(error: SourceError) -> Failure {
     match error {
         SourceError::InvalidKey => operation_failure(
             FailureKind::InvalidInput,

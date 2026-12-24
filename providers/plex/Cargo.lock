@@ -2334,7 +2334,7 @@ dependencies = [
 [[package]]
 name = "trakkin-identifiers"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=ed266cff40a7796c18e0468b7dfe15eb0f6f109f#ed266cff40a7796c18e0468b7dfe15eb0f6f109f"
+source = "git+https://github.com/trakkin/trakkin.git?rev=c8d706592ff6441a8e251f5ddf2c12ce1995e589#c8d706592ff6441a8e251f5ddf2c12ce1995e589"
 dependencies = [
  "hex",
  "serde",
@@ -2368,7 +2368,7 @@ dependencies = [
 [[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
-source = "git+https://github.com/trakkin/trakkin.git?rev=ed266cff40a7796c18e0468b7dfe15eb0f6f109f#ed266cff40a7796c18e0468b7dfe15eb0f6f109f"
+source = "git+https://github.com/trakkin/trakkin.git?rev=c8d706592ff6441a8e251f5ddf2c12ce1995e589#c8d706592ff6441a8e251f5ddf2c12ce1995e589"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -2382,7 +2382,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
  "time",
  "tokio",

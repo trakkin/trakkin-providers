@@ -9,7 +9,6 @@ pub struct Viewer {
     pub name: String,
     pub media_list_options: Option<ListOptions>,
     pub avatar: Option<UserAvatar>,
-    pub banner_image: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]

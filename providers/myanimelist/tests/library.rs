@@ -6,8 +6,8 @@ use trakkin_provider_sdk::{
     common::CalendarDate,
     control::{ProviderControl, model::*},
     library::{
-        self, ContentAddress, FieldValue, LibraryProvider, Observation, Status, Write, field,
-        item_result, moment, value, write_result::Outcome,
+        self, Artwork, ContentAddress, FieldValue, LibraryProvider, Observation, Status, Write,
+        field, item_result, moment, value, write_result::Outcome,
     },
 };
 use wiremock::{
@@ -173,7 +173,13 @@ async fn anime_pages_are_bound_to_the_source_and_map_native_progress_and_dates()
     );
     assert_eq!(item.extents[0].count, 12);
     assert!(item.extents[0].complete);
-    assert_eq!(item.artwork[0].kind, "poster");
+    assert_eq!(
+        item.artwork,
+        Some(Artwork {
+            portrait: Some("https://cdn.myanimelist.net/images/anime/2.jpg".into()),
+            ..Default::default()
+        })
+    );
     assert_eq!(item.capability_profile, capabilities.id);
     assert_eq!(
         item.metadata["type"].values[0].value,

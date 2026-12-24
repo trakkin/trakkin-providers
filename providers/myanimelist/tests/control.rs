@@ -203,7 +203,10 @@ async fn oauth_validates_callback_and_refreshes_expired_credentials_on_open() {
     );
     let opened = adapter.open_connection(config).await.unwrap();
     assert_eq!(opened.accounts, accounts);
-    assert_eq!(opened.artwork[0].kind.name, "icon");
+    assert_eq!(
+        opened.icon.as_deref(),
+        Some("https://cdn.myanimelist.net/images/userimages/9.jpg")
+    );
     for (name, token) in [("refresh_token", "refresh-2"), ("access_token", "second")] {
         assert!(credentials.current().values.contains(&SecretValue {
             key: name.into(),
@@ -464,7 +467,7 @@ async fn credentials_are_not_forwarded_on_redirects_and_oversized_responses_are_
 }
 
 #[tokio::test]
-async fn token_authentication_does_not_leak_credentials_or_follow_untrusted_artwork() {
+async fn token_authentication_does_not_leak_credentials_or_follow_untrusted_images() {
     let server = MockServer::start().await;
     let adapter = adapter(&server);
     let request = |token| StartAuthenticationRequest {
@@ -505,9 +508,8 @@ async fn token_authentication_does_not_leak_credentials_or_follow_untrusted_artw
     assert_eq!(credentials.current().values.len(), 1);
     let opened = adapter.open_connection(config).await.unwrap();
     let result = adapter
-        .read_asset(ReadAssetRequest {
-            owner: AssetOwner::Connection,
-            asset_key: opened.artwork[0].key.clone(),
+        .read_image(ReadImageRequest {
+            image: ImageReference::ConnectionIcon(opened.icon.unwrap()),
             maximum_bytes: 1024,
         })
         .await

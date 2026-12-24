@@ -6,7 +6,6 @@ query ViewerIdentity {
       large
       medium
     }
-    bannerImage
     mediaListOptions {
       animeList {
         customLists

@@ -29,8 +29,8 @@ pub enum PlexError {
     InvalidBaseUrl,
     #[error("Plex returned a request path outside the configured server origin")]
     InvalidPath,
-    #[error("Plex returned an invalid public asset URL")]
-    InvalidAssetUrl,
+    #[error("Plex returned an invalid public image URL")]
+    InvalidImageUrl,
     #[error("Plex request failed")]
     Transport(#[source] reqwest::Error),
     #[error("Plex returned HTTP status {0}")]
@@ -41,10 +41,10 @@ pub enum PlexError {
     InvalidXml,
     #[error("Plex response exceeds the size limit")]
     ResponseTooLarge,
-    #[error("Plex asset exceeds the requested size limit")]
-    AssetTooLarge,
-    #[error("Plex item does not expose the requested asset")]
-    AssetNotFound,
+    #[error("Plex image exceeds the requested size limit")]
+    ImageTooLarge,
+    #[error("Plex item does not have the requested image")]
+    ImageNotFound,
 }
 
 impl PlexClient {
@@ -158,20 +158,21 @@ impl PlexClient {
     pub async fn get_bytes(
         &self,
         path: &str,
+        query: &[(&str, &str)],
         maximum_bytes: u64,
     ) -> Result<(Vec<u8>, String), PlexError> {
-        let request = match public_asset_url(path)? {
+        let request = match public_image_url(path)? {
             Some(url) => self
                 .public_http
                 .get(url)
                 .header(reqwest::header::ACCEPT, "image/*"),
             None => self.request(Method::GET, path)?,
         };
-        let response = send(request).await?;
+        let response = send(request.query(query)).await?;
         let content_type = content_type(response.headers())
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let content = bounded_body(response, maximum_bytes, PlexError::AssetTooLarge).await?;
+        let content = bounded_body(response, maximum_bytes, PlexError::ImageTooLarge).await?;
         Ok((content, content_type))
     }
 
@@ -220,12 +221,12 @@ impl PlexError {
             | Self::Transport(_)
             | Self::InvalidBaseUrl
             | Self::InvalidPath
-            | Self::InvalidAssetUrl
+            | Self::InvalidImageUrl
             | Self::Decode(_)
             | Self::InvalidXml
             | Self::ResponseTooLarge
-            | Self::AssetTooLarge
-            | Self::AssetNotFound => None,
+            | Self::ImageTooLarge
+            | Self::ImageNotFound => None,
         }
     }
 }
@@ -252,7 +253,7 @@ async fn decode_response<T: DeserializeOwned>(
     .map_err(PlexError::Decode)
 }
 
-fn public_asset_url(path: &str) -> Result<Option<Url>, PlexError> {
+fn public_image_url(path: &str) -> Result<Option<Url>, PlexError> {
     let Ok(mut url) = Url::parse(path) else {
         return Ok(None);
     };
@@ -262,7 +263,7 @@ fn public_asset_url(path: &str) -> Result<Option<Url>, PlexError> {
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err(PlexError::InvalidAssetUrl);
+        return Err(PlexError::InvalidImageUrl);
     }
     remove_plex_token(&mut url);
     Ok(Some(url))

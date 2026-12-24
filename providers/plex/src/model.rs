@@ -52,8 +52,6 @@ pub struct LibrarySection {
     #[serde(default)]
     pub updated_at: i64,
     pub composite: Option<String>,
-    pub thumb: Option<String>,
-    pub art: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

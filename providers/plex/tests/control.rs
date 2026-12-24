@@ -474,6 +474,91 @@ async fn pin_authentication_opens_the_server_and_discovers_sources() {
     server.verify().await;
 }
 
+#[tokio::test]
+async fn library_icons_and_item_artwork_are_read_from_the_server() {
+    let server = MockServer::start().await;
+    let respond = |body| ResponseTemplate::new(200).set_body_json(body);
+    let picture =
+        |content: &'static [u8]| ResponseTemplate::new(200).set_body_raw(content, "image/jpeg");
+    for (location, response) in [
+        (
+            "/",
+            respond(json!({"MediaContainer": {"machineIdentifier": "server-1"}})),
+        ),
+        (
+            "/library/sections/all",
+            respond(json!({"MediaContainer": {"Directory": [
+                {"key": "1", "title": "Shows", "type": "show", "composite": "/library/sections/1/composite/9"},
+                {"key": "2", "title": "Empty", "type": "show"}
+            ]}})),
+        ),
+        (
+            "/library/metadata/7",
+            respond(json!({"MediaContainer": {"Metadata": [
+                {"ratingKey": "7", "type": "episode", "title": "Pilot", "thumb": "/library/metadata/7/thumb/9"}
+            ]}})),
+        ),
+        ("/library/metadata/7/thumb/9", picture(b"still")),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(location))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/library/sections/1/composite/9"))
+        .and(query_param("width", "256"))
+        .and(query_param("height", "256"))
+        .respond_with(picture(b"composite"))
+        .mount(&server)
+        .await;
+    let adapter = PlexAdapter::new("fixture");
+    let opened = adapter
+        .open_connection(ConnectionConfiguration {
+            settings: vec![configuration("server_url", &server.uri())],
+            credentials: Credentials::for_testing(vec![SecretValue {
+                key: "token".into(),
+                value: TOKEN.as_bytes().to_vec(),
+            }]),
+        })
+        .await
+        .unwrap();
+    assert_eq!(opened.icon, None);
+    let sources = adapter.discover_sources().await.unwrap().sources;
+    assert_eq!(sources[1].icon, None);
+    let source = sources[0].key.clone();
+    let item = |key: &str| ImageReference::ItemArtwork {
+        source: source.clone(),
+        item: "7".into(),
+        key: key.into(),
+    };
+    let read = |image| {
+        adapter.read_image(ReadImageRequest {
+            image,
+            maximum_bytes: 1024,
+        })
+    };
+    let icon = read(ImageReference::SourceIcon {
+        source: source.clone(),
+        key: sources[0].icon.clone().unwrap(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(icon.content, b"composite");
+    let still = read(item("thumb")).await.unwrap();
+    assert_eq!(still.content, b"still");
+    assert_eq!(still.content_type, "image/jpeg");
+    assert_eq!(
+        read(item("art")).await.unwrap_err().code,
+        "image_read_failed"
+    );
+    assert_eq!(
+        read(item("poster")).await.unwrap_err().code,
+        "invalid_image_key"
+    );
+}
+
 async fn mount_movie_section(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/library/sections/all"))

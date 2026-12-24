@@ -103,7 +103,7 @@ impl Client {
         Ok(response)
     }
 
-    pub async fn artwork(&self, url: Url, limit: u64) -> Result<(Vec<u8>, String)> {
+    pub async fn image(&self, url: Url, maximum_bytes: u64) -> Result<(Vec<u8>, String)> {
         let response = self.http.get(url).send().await?;
         if !response.status().is_success() {
             return Err(Error::Unavailable);
@@ -112,7 +112,7 @@ impl Client {
             .unwrap_or_default()
             .to_owned();
         Ok((
-            bounded_body(response, limit, Error::ResponseTooLarge).await?,
+            bounded_body(response, maximum_bytes, Error::ResponseTooLarge).await?,
             content_type,
         ))
     }

@@ -62,10 +62,6 @@ pub fn key(value: impl Into<String>) -> Key {
     Key::new(KEY_NAMESPACE, value)
 }
 
-pub fn media_key(id: u32) -> Key {
-    Key::new(ANILIST, id.to_string())
-}
-
 fn plain_description(description: &str) -> Option<String> {
     let text = html2text::from_read_with_decorator(
         description.as_bytes(),
@@ -262,24 +258,12 @@ pub(crate) fn item(
             .or(cover.large.as_ref())
             .or(cover.medium.as_ref())
     });
-    let thumbnail = native
-        .cover_image
-        .as_ref()
-        .and_then(|cover| cover.medium.as_ref());
-    let artwork = [
-        ("poster", cover),
-        ("thumbnail", thumbnail),
-        ("banner", native.banner_image.as_ref()),
-    ]
-    .into_iter()
-    .filter_map(|(kind, url)| {
-        let url = url.filter(|url| !url.is_empty())?;
-        Some(Artwork {
-            key: Some(Key::new("anilist", format!("artwork:{kind}:{url}"))),
-            kind: kind.into(),
-        })
-    })
-    .collect();
+    let image = |url: Option<&String>| url.filter(|url| !url.is_empty()).cloned();
+    let artwork = Artwork {
+        portrait: image(cover),
+        landscape: image(native.banner_image.as_ref()),
+        ..Default::default()
+    };
     let addresses = identity(&reference, domain);
     let alternates = native
         .id_mal
@@ -293,7 +277,7 @@ pub(crate) fn item(
         metadata,
         addresses,
         alternates,
-        artwork,
+        artwork: Some(artwork),
         extents,
         state: Some(state(domain, entry)),
         ..Default::default()

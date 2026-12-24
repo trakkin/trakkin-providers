@@ -1,11 +1,11 @@
 mod accounts;
-mod assets;
 mod authentication;
 mod community;
 mod configuration;
 mod episode_address;
 mod errors;
 mod history;
+mod images;
 mod library;
 mod signals;
 mod write;
@@ -23,7 +23,6 @@ use crate::{
     mapping,
     model::{LibrarySection, LibrarySections, ServerInfo},
 };
-use assets::{connection_icon, section_artwork, source_asset_capabilities};
 use authentication::PendingAuthentication;
 use configuration::{PlexSettings, field_problem};
 use errors::{open_connection_failure, operation_failure, plex_failure};
@@ -185,16 +184,15 @@ impl PlexAdapter {
 
     fn source_snapshot(connection: &PlexConnection, section: LibrarySection) -> SourceSnapshot {
         SourceSnapshot {
-            artwork: section_artwork(&section)
-                .into_iter()
-                .map(|(asset, _)| asset)
-                .collect(),
             key: mapping::source_key(&section.key),
             account_key: connection.account_key(),
             display_name: section.title,
             kind: mapping::term(mapping::MEDIA_NAMESPACE, section.media_type),
             availability: SourceAvailability::Available,
-            capabilities: source_asset_capabilities(),
+            icon: section
+                .composite
+                .filter(|path| !path.is_empty())
+                .map(|_| mapping::COMPOSITE.to_owned()),
         }
     }
 }
@@ -334,8 +332,8 @@ impl ProviderControl for PlexAdapter {
             "Plex connection opened"
         );
         Ok(OpenConnectionResult {
-            artwork: vec![connection_icon()],
             accounts: vec![account],
+            icon: None,
         })
     }
 
@@ -366,9 +364,8 @@ impl ProviderControl for PlexAdapter {
         Ok(DiscoverSourcesResult { sources })
     }
 
-    async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
-        self.read_asset_content(request.owner, request.asset_key, request.maximum_bytes)
-            .await
+    async fn read_image(&self, request: ReadImageRequest) -> ControlResult<Image> {
+        self.image(request.image, request.maximum_bytes).await
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {

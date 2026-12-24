@@ -308,12 +308,12 @@ impl AniListClient {
         Ok(entry)
     }
 
-    pub async fn read_artwork(
+    pub async fn image(
         &self,
-        value: &str,
+        url: &str,
         maximum_bytes: u64,
     ) -> Result<(Vec<u8>, String), AniListError> {
-        let url = Url::parse(value).map_err(|_| AniListError::Configuration)?;
+        let url = Url::parse(url).map_err(|_| AniListError::Configuration)?;
         if url.scheme() != "https"
             || url.host_str() != Some("s4.anilist.co")
             || url.port_or_known_default() != Some(443)
@@ -335,12 +335,6 @@ impl AniListClient {
         let content_type = content_type(response.headers())
             .unwrap_or_default()
             .to_owned();
-        if !matches!(
-            content_type.as_str(),
-            "image/jpeg" | "image/png" | "image/webp" | "image/gif"
-        ) {
-            return Err(AniListError::InvalidResponse);
-        }
         let content = bounded_body(response, maximum_bytes, AniListError::ResponseTooLarge).await?;
         Ok((content, content_type))
     }

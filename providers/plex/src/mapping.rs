@@ -23,6 +23,10 @@ pub const TVDB_REFERENCE_NAMESPACE: &str = "com.thetvdb";
 pub const MUSICBRAINZ_REFERENCE_NAMESPACE: &str = "org.musicbrainz";
 pub const ANIDB_REFERENCE_NAMESPACE: &str = "net.anidb";
 
+pub const THUMB: &str = "thumb";
+pub const ART: &str = "art";
+pub const COMPOSITE: &str = "composite";
+
 const HAMA_AGENT: &str = "com.plexapp.agents.hama";
 
 pub fn key(value: impl Into<String>) -> Key {
@@ -41,14 +45,10 @@ pub fn source_key(section_key: &str) -> Key {
 }
 
 pub fn parse_source_key(value: &Key) -> Option<&str> {
-    parse_prefixed_key(value, "library:")
-}
-
-fn parse_prefixed_key<'a>(value: &'a Key, prefix: &str) -> Option<&'a str> {
     if value.namespace != KEY_NAMESPACE {
         return None;
     }
-    value.value.strip_prefix(prefix)
+    value.value.strip_prefix("library:")
 }
 
 pub fn term(namespace: &str, name: impl Into<String>) -> Term {
@@ -110,20 +110,6 @@ pub(crate) fn item(
         );
     }
 
-    let mut assets = Vec::new();
-    if non_empty(item.thumb.as_deref()).is_some() {
-        assets.push(library::Artwork {
-            key: Some(key("asset:poster")),
-            kind: "poster".into(),
-        });
-    }
-    if non_empty(item.art.as_deref()).is_some() {
-        assets.push(library::Artwork {
-            key: Some(key("asset:backdrop")),
-            kind: "backdrop".into(),
-        });
-    }
-
     let addresses = addresses(item, server);
     let alternates = alternates(item, ordered);
     let capabilities = Capabilities::for_item(&item.media_type);
@@ -137,9 +123,32 @@ pub(crate) fn item(
         metadata: fields,
         addresses,
         alternates,
-        artwork: assets,
+        artwork: Some(artwork(item)),
         extents: Vec::new(),
         state: Some(state),
+    }
+}
+
+fn artwork(item: &MediaItem) -> library::Artwork {
+    let key = |path: &Option<String>, key: &str| non_empty(path.as_deref()).map(|_| key.to_owned());
+    let thumb = key(&item.thumb, THUMB);
+    let art = key(&item.art, ART);
+    match item.media_type.as_str() {
+        "movie" | "show" | "season" => library::Artwork {
+            portrait: thumb,
+            landscape: art,
+            ..Default::default()
+        },
+        "artist" | "album" | "track" => library::Artwork {
+            landscape: art,
+            square: thumb,
+            ..Default::default()
+        },
+        // An episode's thumb is a still and its art belongs to the show.
+        _ => library::Artwork {
+            landscape: thumb,
+            ..Default::default()
+        },
     }
 }
 
@@ -500,14 +509,6 @@ fn provider_revision<'a>(
     hex::encode(hash.finalize())
 }
 
-pub fn asset_kind(asset_key: &Key) -> Option<&str> {
-    let value = parse_prefixed_key(asset_key, "asset:")?;
-    match value {
-        "poster" | "backdrop" => Some(value),
-        _ => None,
-    }
-}
-
 fn display_name(item: &MediaItem) -> String {
     let rating_key = display_part(&item.rating_key).unwrap_or_else(|| "unknown".to_owned());
     let title =
@@ -627,6 +628,29 @@ mod tests {
             ["net.anidb://anime/5 :: special(special=2)"]
         );
         assert!(episode("com.plexapp.agents.hama://anidb-5/2/1").is_empty());
+    }
+
+    #[test]
+    fn artwork_follows_the_shape_plex_uses_for_each_type() {
+        let shapes = |media_type: &str| {
+            let mut native = media(media_type, "plex://movie/abc", &[]);
+            native.thumb = Some("/library/metadata/1/thumb/2".into());
+            native.art = Some("/library/metadata/1/art/2".into());
+            let artwork = item(&native, "home", None).artwork.unwrap();
+            (artwork.portrait, artwork.landscape, artwork.square)
+        };
+        let key = |value: &str| Some(value.to_owned());
+        for media_type in ["movie", "show", "season"] {
+            assert_eq!(shapes(media_type), (key(THUMB), key(ART), None));
+        }
+        assert_eq!(shapes("episode"), (None, key(THUMB), None));
+        for media_type in ["artist", "album", "track"] {
+            assert_eq!(shapes(media_type), (None, key(ART), key(THUMB)));
+        }
+        assert_eq!(
+            item(&media("movie", "plex://movie/abc", &[]), "home", None).artwork,
+            Some(library::Artwork::default())
+        );
     }
 
     #[test]

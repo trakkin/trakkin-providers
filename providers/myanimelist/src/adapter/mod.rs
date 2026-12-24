@@ -1,6 +1,6 @@
-mod assets;
 mod authentication;
 mod errors;
+mod images;
 mod library;
 mod write;
 
@@ -129,8 +129,8 @@ impl ProviderControl for MyAnimeListAdapter {
     ) -> ControlResult<OpenConnectionResult> {
         let session = Session::connect(self.client.clone(), config).await?;
         let result = OpenConnectionResult {
-            artwork: assets::viewer_artwork(&session.viewer),
             accounts: vec![account(&session.viewer)],
+            icon: images::connection_icon(&session.viewer),
         };
         *self.session.write().await = Some(Arc::new(session));
         Ok(result)
@@ -150,16 +150,14 @@ impl ProviderControl for MyAnimeListAdapter {
                         name: domain.slug().into(),
                     },
                     availability: SourceAvailability::Available,
-                    capabilities: assets::capabilities(),
-                    artwork: Vec::new(),
+                    icon: None,
                 })
                 .collect(),
         })
     }
 
-    async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
-        self.artwork(request.owner, request.asset_key, request.maximum_bytes)
-            .await
+    async fn read_image(&self, request: ReadImageRequest) -> ControlResult<Image> {
+        self.image(request.image, request.maximum_bytes).await
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {

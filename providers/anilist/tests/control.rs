@@ -152,12 +152,12 @@ async fn rejected_tokens_produce_structured_safe_authentication_failures() {
 }
 
 #[tokio::test]
-async fn read_asset_checks_the_owner_and_rejects_an_untrusted_artwork_host() {
+async fn read_image_checks_the_owner_and_rejects_an_untrusted_host() {
     let server = MockServer::start().await;
-    let artwork_url = format!("{}/avatar.png", server.uri());
+    let avatar = format!("{}/avatar.png", server.uri());
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": {"Viewer": {"id": 20, "name": "Owner", "avatar": {"large": artwork_url}}}
+            "data": {"Viewer": {"id": 20, "name": "Owner", "avatar": {"large": avatar}}}
         })))
         .expect(1)
         .mount(&server)
@@ -167,37 +167,28 @@ async fn read_asset_checks_the_owner_and_rejects_an_untrusted_artwork_host() {
         .open_connection(token_configuration())
         .await
         .unwrap();
-    let asset_key = opened.artwork[0].key.clone();
-    let request = |owner, asset_key| ReadAssetRequest {
-        owner,
-        asset_key,
+    assert_eq!(opened.icon, Some(avatar.clone()));
+    let request = |image| ReadImageRequest {
+        image,
         maximum_bytes: 1024,
     };
-    for (owner, asset_key) in [
-        (
-            AssetOwner::Connection,
-            mapping::key("artwork:icon:unregistered"),
-        ),
-        (
-            AssetOwner::Source(mapping::key("anime:20")),
-            asset_key.clone(),
-        ),
-        (
-            AssetOwner::Item {
-                source: mapping::key("anime:21"),
-                entity: mapping::media_key(1),
-            },
-            asset_key.clone(),
-        ),
+    for image in [
+        ImageReference::ConnectionIcon("https://s4.anilist.co/other.png".into()),
+        ImageReference::SourceIcon {
+            source: mapping::key("anime:20"),
+            key: avatar.clone(),
+        },
+        ImageReference::ItemArtwork {
+            source: mapping::key("anime:21"),
+            item: "1".into(),
+            key: avatar.clone(),
+        },
     ] {
-        let error = adapter
-            .read_asset(request(owner, asset_key))
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, "invalid_artwork_owner");
+        let error = adapter.read_image(request(image)).await.unwrap_err();
+        assert_eq!(error.code, "invalid_image");
     }
     let error = adapter
-        .read_asset(request(AssetOwner::Connection, asset_key))
+        .read_image(request(ImageReference::ConnectionIcon(avatar)))
         .await
         .unwrap_err();
     assert_eq!(error.code, "invalid_configuration");

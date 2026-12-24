@@ -1,6 +1,6 @@
-mod assets;
 mod errors;
 mod history;
+mod images;
 mod library;
 mod write;
 
@@ -18,8 +18,8 @@ use crate::{
     mapping::{self, MediaDomain},
     model::Viewer,
 };
-use assets::{source_asset_capabilities, viewer_artwork};
 use errors::{native_failure, operation_failure};
+use images::connection_icon;
 
 const ACCESS_TOKEN: &str = "access_token";
 
@@ -239,9 +239,9 @@ impl ProviderControl for AniListAdapter {
             AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| invalid_token())?;
         let viewer = client.viewer().await.map_err(native_failure)?;
         let accounts = vec![account(&viewer)];
-        let artwork = viewer_artwork(&viewer);
+        let icon = connection_icon(&viewer);
         *self.session.write().await = Some(Session { client, viewer });
-        Ok(OpenConnectionResult { artwork, accounts })
+        Ok(OpenConnectionResult { accounts, icon })
     }
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
@@ -250,7 +250,6 @@ impl ProviderControl for AniListAdapter {
             sources: MediaDomain::ALL
                 .into_iter()
                 .map(|domain| SourceSnapshot {
-                    artwork: Vec::new(),
                     key: library_key(domain, session.viewer.id),
                     account_key: account(&session.viewer).key,
                     display_name: domain.display_name().into(),
@@ -259,15 +258,14 @@ impl ProviderControl for AniListAdapter {
                         name: domain.slug().into(),
                     },
                     availability: SourceAvailability::Available,
-                    capabilities: source_asset_capabilities(),
+                    icon: None,
                 })
                 .collect(),
         })
     }
 
-    async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
-        self.read_asset_content(request.owner, request.asset_key, request.maximum_bytes)
-            .await
+    async fn read_image(&self, request: ReadImageRequest) -> ControlResult<Image> {
+        self.image(request.image, request.maximum_bytes).await
     }
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {

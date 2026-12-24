@@ -216,6 +216,7 @@ fn annotations_preserve_metadata_and_require_utc() {
             "{expected}: {out}"
         );
     }
+    assert!(!out.contains("dev.trakkin.provider.icon"));
     rejects(
         root,
         &[args[0], args[1], "bad revision", CREATED],

@@ -94,26 +94,20 @@ pub fn item(domain: Domain, media: &Media, entry: Option<&ListStatus>) -> Result
             });
         }
     }
-    let mut artwork = Vec::new();
-    if let Some(picture) = &media.main_picture {
-        for (role, url) in [
-            ("poster", picture.large.as_ref().or(picture.medium.as_ref())),
-            ("thumbnail", picture.medium.as_ref()),
-        ] {
-            if let Some(url) = url.filter(|url| !url.is_empty()) {
-                artwork.push(Artwork {
-                    key: Some(key(format!("{slug}:{}:{url}", media.id))),
-                    kind: role.into(),
-                });
-            }
-        }
-    }
+    let cover = media
+        .main_picture
+        .as_ref()
+        .and_then(|picture| picture.large.as_ref().or(picture.medium.as_ref()));
+    let artwork = Artwork {
+        portrait: cover.filter(|url| !url.is_empty()).cloned(),
+        ..Default::default()
+    };
     Ok(Item {
         key: media.id.to_string(),
         capability_profile: domain.profile_id().into(),
         title: media.title.clone(),
         metadata: metadata(domain, media),
-        artwork,
+        artwork: Some(artwork),
         addresses,
         extents,
         state: Some(state(domain, entry)?),

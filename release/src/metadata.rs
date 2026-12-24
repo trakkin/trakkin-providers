@@ -175,6 +175,10 @@ impl Metadata {
         image("revision", revision);
         image("created", created);
         for (key, value) in doc.as_object().context("expected metadata object")? {
+            // Annotations are repeated on the index and every manifest, so an embedded icon stays out.
+            if key == "icon" {
+                continue;
+            }
             let value = match value {
                 Value::String(value) => value.clone(),
                 other => other.to_string(),
