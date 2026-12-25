@@ -3,7 +3,7 @@ use trakkin_provider_sdk::control::{
     model::{ConfigurationField, ConfigurationOption, FailureKind, ScalarValue},
 };
 
-use super::{PlexAdapter, PlexSettings, open_connection_failure, operation_failure};
+use super::{PlexAdapter, PlexSettings, open_connection_failure};
 use crate::{
     client::PlexClient,
     model::{PlexAccount, Resource, ServerInfo},
@@ -335,5 +335,5 @@ fn selectable_server_accounts(
 }
 
 fn account_failure(code: &str, message: &str) -> Failure {
-    operation_failure(FailureKind::Permission, code, message)
+    Failure::coded(FailureKind::Permission, code, message)
 }

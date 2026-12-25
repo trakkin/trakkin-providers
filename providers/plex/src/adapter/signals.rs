@@ -3,15 +3,13 @@ use std::time::Duration;
 use serde_json::Value;
 use trakkin_provider_sdk::library::*;
 
-use super::{PlexAdapter, errors::source_failure};
+use super::PlexAdapter;
 use crate::mapping;
 
 impl PlexAdapter {
     pub(super) async fn signals(&self, source: Key) -> Result<SignalStream> {
         let connection = self.connection().await?;
-        Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        Self::resolve_source_section(&connection, &source).await?;
         if connection.user_id.is_none() {
             return Err(Failure::unsupported());
         }
@@ -108,9 +106,7 @@ impl PlexAdapter {
             return Ok(response(400));
         };
         let source = mapping::source_key(&section);
-        Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        Self::resolve_source_section(&connection, &source).await?;
         let Some(key) = payload
             .pointer("/Metadata/ratingKey")
             .and_then(Value::as_str)

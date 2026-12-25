@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value as Json, json};
 use trakkin_provider_sdk::library::*;
 
-use super::{Session, errors::native_failure};
+use super::Session;
 use crate::{
     client::AniListError,
     mapping::{self, MediaDomain},
@@ -28,8 +28,7 @@ async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result
     let (native, entry) = session
         .client
         .resolve_media(session.viewer.id, id)
-        .await
-        .map_err(native_failure)?
+        .await?
         .filter(|(native, _)| native.media_type.as_deref() == Some(domain.native_type()))
         .ok_or_else(|| Failure::invalid("unknown AniList item"))?;
     let before = mapping::item(domain, &native, entry.as_ref());
@@ -47,7 +46,7 @@ async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result
             return Err(Failure::unsupported());
         }
         if let Err(error) = session.client.remove_entry(entry.id).await {
-            return Ok(WriteResult::uncertain(write.item, native_failure(error)));
+            return Ok(WriteResult::uncertain(write.item, error.into()));
         }
         return Ok(
             match session.client.resolve_media(session.viewer.id, id).await {
@@ -127,9 +126,9 @@ async fn execute(session: &Session, domain: MediaDomain, write: Write) -> Result
             ),
         ),
         Err(error @ (AniListError::Deadline | AniListError::QuotaHold(_))) => {
-            WriteResult::rejected(write.item, native_failure(error))
+            WriteResult::rejected(write.item, error.into())
         }
-        Err(error) => WriteResult::uncertain(write.item, native_failure(error)),
+        Err(error) => WriteResult::uncertain(write.item, error.into()),
     })
 }
 

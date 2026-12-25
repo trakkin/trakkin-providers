@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
-use super::{AniListAdapter, Session, errors::native_failure, library_domain};
+use super::{AniListAdapter, Session, library_domain};
 use crate::{
     mapping::{self, ANILIST, MYANIMELIST, MediaDomain},
     model::ListEntry,
@@ -20,7 +20,7 @@ struct Cursor {
 
 impl Session {
     pub(super) async fn custom_lists(&self, domain: MediaDomain) -> Result<Vec<String>> {
-        let viewer = self.client.viewer().await.map_err(native_failure)?;
+        let viewer = self.client.viewer().await?;
         if viewer.id != self.viewer.id {
             return Err(Failure::new(
                 FailureKind::Permission,
@@ -179,8 +179,7 @@ impl LibraryProvider for AniListAdapter {
         let (entries, more) = session
             .client
             .library_page(session.viewer.id, domain.native_type(), cursor.page, limit)
-            .await
-            .map_err(native_failure)?;
+            .await?;
         let mut hash = Sha256::new();
         for entry in &entries {
             hash.update(entry.id.to_le_bytes());
@@ -236,8 +235,7 @@ impl LibraryProvider for AniListAdapter {
                     session
                         .client
                         .lookup_media(session.viewer.id, id, Some(domain.native_type()))
-                        .await
-                        .map_err(native_failure)?
+                        .await?
                         .map(|(native, entry)| mapping::item(domain, &native, entry.as_ref()))
                 } else {
                     return Err(Failure::unsupported());
@@ -283,8 +281,7 @@ async fn get(session: &Session, domain: MediaDomain, key: &str) -> Result<Option
     Ok(session
         .client
         .resolve_media(session.viewer.id, id)
-        .await
-        .map_err(native_failure)?
+        .await?
         .filter(|(native, _)| native.media_type.as_deref() == Some(domain.native_type()))
         .map(|(native, entry)| mapping::item(domain, &native, entry.as_ref())))
 }

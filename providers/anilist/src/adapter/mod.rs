@@ -11,14 +11,15 @@ use std::{
 };
 
 use tokio::sync::{Mutex, RwLock};
-use trakkin_provider_sdk::control::{ControlResult, ProviderControl, async_trait, model::*};
+use trakkin_provider_sdk::control::{
+    ControlResult, Failure, ProviderControl, async_trait, model::*,
+};
 
 use crate::{
     client::{AniListClient, ENDPOINT},
     mapping::{self, MediaDomain},
     model::Viewer,
 };
-use errors::{native_failure, operation_failure};
 use images::connection_icon;
 
 const ACCESS_TOKEN: &str = "access_token";
@@ -53,7 +54,7 @@ impl AniListAdapter {
 
     async fn session(&self) -> ControlResult<Session> {
         self.session.read().await.clone().ok_or_else(|| {
-            operation_failure(
+            Failure::coded(
                 FailureKind::Authentication,
                 "connection_not_open",
                 "AniList connection is not open",
@@ -98,7 +99,7 @@ impl ProviderControl for AniListAdapter {
         request: StartAuthenticationRequest,
     ) -> ControlResult<AuthenticationProgress> {
         if request.method != "token" {
-            return Err(operation_failure(
+            return Err(Failure::coded(
                 FailureKind::Unsupported,
                 "authentication_method_unknown",
                 "authentication method is unsupported",
@@ -107,7 +108,7 @@ impl ProviderControl for AniListAdapter {
         let mut pending = self.authentications.lock().await;
         pending.retain(|_, deadline| *deadline > Instant::now());
         if pending.len() >= 8 {
-            return Err(operation_failure(
+            return Err(Failure::coded(
                 FailureKind::Conflict,
                 "authentication_limit",
                 "too many pending authentications",
@@ -143,14 +144,14 @@ impl ProviderControl for AniListAdapter {
             .get(&request.authentication_id)
             .copied()
             .ok_or_else(|| {
-                operation_failure(
+                Failure::coded(
                     FailureKind::InvalidInput,
                     "authentication_not_found",
                     "authentication is unknown",
                 )
             })?;
         if deadline <= Instant::now() {
-            return Err(operation_failure(
+            return Err(Failure::coded(
                 FailureKind::InvalidInput,
                 "authentication_expired",
                 "authentication expired",
@@ -165,20 +166,20 @@ impl ProviderControl for AniListAdapter {
                 _ => None,
             })
             .ok_or_else(|| {
-                operation_failure(
+                Failure::coded(
                     FailureKind::InvalidInput,
                     "access_token_required",
                     "access token is required",
                 )
             })?;
         let client = AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| {
-            operation_failure(
+            Failure::coded(
                 FailureKind::InvalidInput,
                 "invalid_access_token",
                 "access token is invalid",
             )
         })?;
-        let viewer = client.viewer().await.map_err(native_failure)?;
+        let viewer = client.viewer().await?;
         let pending = self
             .authentications
             .lock()
@@ -221,14 +222,14 @@ impl ProviderControl for AniListAdapter {
         configuration: ConnectionConfiguration,
     ) -> ControlResult<OpenConnectionResult> {
         let token = configured_token(&configuration).ok_or_else(|| {
-            operation_failure(
+            Failure::coded(
                 FailureKind::InvalidInput,
                 "invalid_configuration",
                 "only an access token is accepted",
             )
         })?;
         let invalid_token = || {
-            operation_failure(
+            Failure::coded(
                 FailureKind::InvalidInput,
                 "invalid_access_token",
                 "access token is invalid",
@@ -237,7 +238,7 @@ impl ProviderControl for AniListAdapter {
         let token = token.as_str();
         let client =
             AniListClient::with_endpoint(token, &self.endpoint).map_err(|_| invalid_token())?;
-        let viewer = client.viewer().await.map_err(native_failure)?;
+        let viewer = client.viewer().await?;
         let accounts = vec![account(&viewer)];
         let icon = connection_icon(&viewer);
         *self.session.write().await = Some(Session { client, viewer });

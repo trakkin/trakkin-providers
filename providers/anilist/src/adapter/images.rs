@@ -1,10 +1,6 @@
-use trakkin_provider_sdk::control::{ControlResult, model::*};
+use trakkin_provider_sdk::control::{ControlResult, Failure, model::*};
 
-use super::{
-    AniListAdapter,
-    errors::{native_failure, operation_failure},
-    library_domain,
-};
+use super::{AniListAdapter, library_domain};
 use crate::model::Viewer;
 
 impl AniListAdapter {
@@ -26,18 +22,14 @@ impl AniListAdapter {
                 key
             }
             _ => {
-                return Err(operation_failure(
+                return Err(Failure::coded(
                     FailureKind::InvalidInput,
                     "invalid_image",
                     "image request is invalid",
                 ));
             }
         };
-        let (content, content_type) = session
-            .client
-            .image(&url, maximum_bytes)
-            .await
-            .map_err(native_failure)?;
+        let (content, content_type) = session.client.image(&url, maximum_bytes).await?;
         Ok(Image {
             content,
             content_type,

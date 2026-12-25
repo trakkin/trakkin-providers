@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use reqwest::StatusCode;
-use trakkin_provider_sdk::common::{Failure, FailureKind, FailureRetryAdvice};
+use trakkin_provider_sdk::common::{Failure, FailureKind};
 
 use super::SourceError;
 use crate::client::PlexError;
@@ -18,25 +18,19 @@ fn kind(error: &PlexError) -> FailureKind {
     }
 }
 
-fn retry_delay(error: &PlexError) -> Option<u64> {
-    match error {
-        PlexError::RateLimited(Some(seconds)) if *seconds > 0 => {
-            Some((*seconds).min(315_576_000_000))
-        }
-        _ => None,
+impl From<PlexError> for Failure {
+    fn from(error: PlexError) -> Self {
+        apply_retry_advice(&error, Self::new(kind(&error), error.to_string()))
     }
 }
 
-pub(super) fn native_failure(error: PlexError) -> Failure {
-    let failure = Failure::new(kind(&error), error.to_string());
-    apply_retry_advice(&error, failure)
-}
-
-pub(super) fn source_failure(error: SourceError) -> Failure {
-    match error {
-        SourceError::Native(error) => native_failure(error),
-        SourceError::InvalidKey => Failure::invalid("invalid Plex library key"),
-        SourceError::Unknown => Failure::invalid("Plex library is no longer available"),
+impl From<SourceError> for Failure {
+    fn from(error: SourceError) -> Self {
+        match error {
+            SourceError::Native(error) => error.into(),
+            SourceError::InvalidKey => Self::invalid("invalid Plex library key"),
+            SourceError::Unknown => Self::invalid("Plex library is no longer available"),
+        }
     }
 }
 
@@ -68,27 +62,22 @@ pub(super) fn plex_failure(error: &PlexError, code: &str, message: &str) -> Fail
 }
 
 fn apply_retry_advice(error: &PlexError, failure: Failure) -> Failure {
-    match retry_delay(error) {
-        Some(delay) => failure.with_retry_after(Duration::from_secs(delay)),
-        None => failure,
-    }
-}
-
-pub(super) fn operation_failure(kind: FailureKind, code: &str, message: &str) -> Failure {
-    Failure {
-        retry: FailureRetryAdvice::NotRetryable,
-        ..Failure::coded(kind, code, message)
+    match error {
+        PlexError::RateLimited(Some(seconds)) if *seconds > 0 => {
+            failure.with_retry_after(Duration::from_secs((*seconds).min(315_576_000_000)))
+        }
+        _ => failure,
     }
 }
 
 pub(super) fn image_source_failure(error: SourceError) -> Failure {
     match error {
-        SourceError::InvalidKey => operation_failure(
+        SourceError::InvalidKey => Failure::coded(
             FailureKind::InvalidInput,
             "invalid_source_key",
             "The Plex source key is invalid.",
         ),
-        SourceError::Unknown => operation_failure(
+        SourceError::Unknown => Failure::coded(
             FailureKind::InvalidInput,
             "source_not_found",
             "The Plex source is unknown.",
@@ -103,6 +92,8 @@ pub(super) fn image_source_failure(error: SourceError) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use trakkin_provider_sdk::common::FailureRetryAdvice;
+
     use super::*;
 
     #[test]
@@ -116,7 +107,7 @@ mod tests {
                     FailureRetryAdvice::retry_after(Duration::from_secs(delay))
                 })
             );
-            let native = native_failure(PlexError::RateLimited(seconds));
+            let native = Failure::from(PlexError::RateLimited(seconds));
             assert_eq!(native.kind, failure.kind);
             assert_eq!(native.code, failure.code);
             assert_eq!(native.retry, failure.retry);

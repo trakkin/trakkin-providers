@@ -25,7 +25,7 @@ use crate::{
 };
 use authentication::PendingAuthentication;
 use configuration::{PlexSettings, field_problem};
-use errors::{open_connection_failure, operation_failure, plex_failure};
+use errors::{open_connection_failure, plex_failure};
 
 #[derive(Clone)]
 pub struct PlexAdapter {
@@ -72,7 +72,7 @@ impl PlexAdapter {
 
     async fn connection(&self) -> ControlResult<PlexConnection> {
         self.connection.read().await.clone().ok_or_else(|| {
-            operation_failure(
+            Failure::coded(
                 FailureKind::Authentication,
                 "connection_not_open",
                 "The Plex connection is not open.",
@@ -130,14 +130,14 @@ impl PlexAdapter {
             return Ok((resolved, patches));
         }
         if settings.user_id.is_some() {
-            return Err(operation_failure(
+            return Err(Failure::coded(
                 FailureKind::Permission,
                 "plex_sign_in_required",
                 "Sign in with Plex before selecting a server user.",
             ));
         }
         let token = settings.token.clone().ok_or_else(|| {
-            operation_failure(
+            Failure::coded(
                 FailureKind::Authentication,
                 "connection_authentication_failed",
                 "Sign in with Plex to connect to this server.",
@@ -286,7 +286,7 @@ impl ProviderControl for PlexAdapter {
                 );
                 Failure {
                     field_problems,
-                    ..operation_failure(
+                    ..Failure::coded(
                         FailureKind::InvalidInput,
                         "invalid_connection",
                         "The Plex connection settings are invalid.",

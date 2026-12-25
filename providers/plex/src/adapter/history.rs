@@ -1,12 +1,7 @@
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{Timestamp, library::*};
 
-use super::{
-    PlexAdapter,
-    errors::{native_failure, source_failure},
-    library::get_native,
-    next_page_offset,
-};
+use super::{PlexAdapter, library::get_native, next_page_offset};
 use crate::{mapping, model::deserialize_section_id};
 
 #[derive(Deserialize)]
@@ -54,9 +49,7 @@ impl PlexAdapter {
     ) -> Result<EventPage> {
         let connection = self.connection().await?;
         let user = connection.user_id.ok_or_else(Failure::unsupported)?;
-        let section = Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        let section = Self::resolve_source_section(&connection, &source).await?;
         let account = connection.account_key();
         let since = since.map_or(0, |time| time.seconds);
         let mut cursor = cursor
@@ -89,8 +82,7 @@ impl PlexAdapter {
                 cursor.offset,
                 limit as usize,
             )
-            .await
-            .map_err(native_failure)?;
+            .await?;
         let returned = page.items.len();
         let next = next_page_offset(cursor.offset, page.offset, returned, page.total_size)
             .filter(|_| returned <= limit as usize)

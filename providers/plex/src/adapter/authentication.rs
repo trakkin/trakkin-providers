@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use trakkin_provider_sdk::control::{ControlResult, Failure, model::*};
 use uuid::Uuid;
 
-use super::{PlexAdapter, operation_failure, plex_failure, set_secret};
+use super::{PlexAdapter, plex_failure, set_secret};
 use crate::{
     PRODUCT_NAME,
     client::{PlexClient, PlexError},
@@ -51,7 +51,7 @@ impl PlexAdapter {
 
     async fn begin_pin(&self, method: &str) -> ControlResult<AuthenticationProgress> {
         if method != PIN_METHOD {
-            return Err(operation_failure(
+            return Err(Failure::coded(
                 FailureKind::InvalidInput,
                 "authentication_method_unknown",
                 "The requested authentication method is not supported.",
@@ -85,7 +85,7 @@ impl PlexAdapter {
         let mut attempts = self.authentications.lock().await;
         attempts.retain(|_, pending| pending.expires_at > now);
         if attempts.len() >= MAX_PENDING {
-            return Err(operation_failure(
+            return Err(Failure::coded(
                 FailureKind::Conflict,
                 "authentication_unavailable",
                 "Cannot start another Plex authentication.",
@@ -122,7 +122,7 @@ impl PlexAdapter {
             .cloned()
             .ok_or_else(authentication_not_found)?;
         let _poll = pending.poll.try_lock().map_err(|_| {
-            operation_failure(
+            Failure::coded(
                 FailureKind::Conflict,
                 "authentication_in_progress",
                 "Plex authentication is already being checked.",
@@ -234,7 +234,7 @@ impl PlexAdapter {
 }
 
 fn invalid_pin() -> Failure {
-    operation_failure(
+    Failure::coded(
         FailureKind::InvalidData,
         "invalid_pin",
         "Plex returned an invalid authentication challenge.",
@@ -242,7 +242,7 @@ fn invalid_pin() -> Failure {
 }
 
 fn authentication_not_found() -> Failure {
-    operation_failure(
+    Failure::coded(
         FailureKind::InvalidInput,
         "authentication_not_found",
         "The Plex authentication attempt was not found.",

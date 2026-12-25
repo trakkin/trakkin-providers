@@ -2,7 +2,7 @@ use trakkin_provider_sdk::control::{ControlResult, Failure, model::*};
 
 use super::{
     PlexAdapter,
-    errors::{image_source_failure, operation_failure, plex_failure},
+    errors::{image_source_failure, plex_failure},
     library::valid_key,
 };
 use crate::{client::PlexError, mapping, model::MetadataContainer};
@@ -29,7 +29,7 @@ impl PlexAdapter {
                     .await
                     .map_err(image_source_failure)?;
                 if !valid_key(&item) {
-                    return Err(operation_failure(
+                    return Err(Failure::coded(
                         FailureKind::InvalidInput,
                         "invalid_item_key",
                         "The Plex item key is invalid.",
@@ -76,7 +76,7 @@ fn image_failure(error: PlexError) -> Failure {
 }
 
 fn invalid_image_key() -> Failure {
-    operation_failure(
+    Failure::coded(
         FailureKind::InvalidInput,
         "invalid_image_key",
         "The Plex image key is invalid.",

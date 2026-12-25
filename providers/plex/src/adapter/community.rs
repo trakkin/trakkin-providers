@@ -13,7 +13,6 @@ use trakkin_provider_sdk::library::*;
 
 use super::{
     PlexConnection,
-    errors::native_failure,
     library::{get_native, map_item},
 };
 use crate::{
@@ -113,8 +112,7 @@ impl Community {
         let response: Envelope<T> = self
             .graphql
             .post_json("/api", &json!({ "query": query, "variables": variables }))
-            .await
-            .map_err(native_failure)?;
+            .await?;
         if !response.errors.is_empty() {
             return Err(Failure::new(
                 FailureKind::InvalidData,
@@ -225,7 +223,7 @@ impl Community {
                 &[("identifier", "tv.plex.provider.discover"), ("key", media)],
             )
             .await
-            .map_err(|error| AppendError::Uncertain(native_failure(error)))?;
+            .map_err(|error| AppendError::Uncertain(error.into()))?;
         *next_mutation = Some(Instant::now() + Duration::from_secs(11));
         let mut activity = None;
         for _ in 0..3 {

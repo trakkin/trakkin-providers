@@ -3,10 +3,7 @@ use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{control::async_trait, library::*};
 
 use super::{
-    PlexAdapter, PlexConnection, catalog_paths,
-    episode_address::SeriesAddresses,
-    errors::{native_failure, source_failure},
-    next_page_offset,
+    PlexAdapter, PlexConnection, catalog_paths, episode_address::SeriesAddresses, next_page_offset,
 };
 use crate::{
     capabilities::Capabilities,
@@ -30,9 +27,7 @@ struct Cursor {
 impl LibraryProvider for PlexAdapter {
     async fn describe(&self, source: Key) -> Result<Profile> {
         let connection = self.connection().await?;
-        let section = Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        let section = Self::resolve_source_section(&connection, &source).await?;
         Ok(Profile {
             identity_namespaces: vec![mapping::LOCAL_NAMESPACE.into()],
             capability_profiles: Capabilities::for_section(&section.media_type)
@@ -73,13 +68,9 @@ impl LibraryProvider for PlexAdapter {
         let limit = limit.min(PAGE_SIZE) as usize;
         let connection = self.connection().await?;
         if cursor.is_none() {
-            Self::load_sections(&connection)
-                .await
-                .map_err(native_failure)?;
+            Self::load_sections(&connection).await?;
         }
-        let section = Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        let section = Self::resolve_source_section(&connection, &source).await?;
         let account = connection.account_key();
         let mut cursor = cursor
             .map(|cursor| serde_json::from_str::<Cursor>(&cursor))
@@ -105,8 +96,7 @@ impl LibraryProvider for PlexAdapter {
         let page: MetadataContainer = connection
             .client
             .get_container_page(path, &query, cursor.offset, limit)
-            .await
-            .map_err(native_failure)?;
+            .await?;
         let returned = page.metadata.len();
         let next = next_page_offset(cursor.offset, page.offset, returned, page.total_size)
             .filter(|_| returned <= limit)
@@ -148,9 +138,7 @@ impl LibraryProvider for PlexAdapter {
 
     async fn get_items(&self, source: Key, keys: Vec<String>) -> Result<Items> {
         let connection = self.connection().await?;
-        let section = Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        let section = Self::resolve_source_section(&connection, &source).await?;
         let mut observed = Vec::with_capacity(keys.len());
         for key in keys {
             let item = get_native(&connection, &section, &key).await;
@@ -180,9 +168,7 @@ impl LibraryProvider for PlexAdapter {
 
     async fn get_event(&self, source: Key, item: String, native_id: String) -> Result<Event> {
         let connection = self.connection().await?;
-        let section = Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        let section = Self::resolve_source_section(&connection, &source).await?;
         super::community::get_event(&connection, &section, item, native_id).await
     }
 
@@ -213,9 +199,7 @@ impl LibraryProvider for PlexAdapter {
             return Err(Failure::invalid("expected one native write"));
         }
         let connection = self.connection().await?;
-        let section = Self::resolve_source_section(&connection, &source)
-            .await
-            .map_err(source_failure)?;
+        let section = Self::resolve_source_section(&connection, &source).await?;
         let mut results = Vec::with_capacity(writes.len());
         for write in writes {
             results.push(if write.event.is_none() {
@@ -270,7 +254,7 @@ pub(super) async fn get_native(
     {
         Ok(value) => value,
         Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => return Ok(None),
-        Err(error) => return Err(native_failure(error)),
+        Err(error) => return Err(error.into()),
     };
     if let [item] = response.metadata.as_slice()
         && item.rating_key == key

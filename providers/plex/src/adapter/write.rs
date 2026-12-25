@@ -1,7 +1,7 @@
 use reqwest::Method;
 use trakkin_provider_sdk::library::*;
 
-use super::{PlexConnection, errors::native_failure, library::get};
+use super::{PlexConnection, library::get};
 use crate::{
     capabilities::{Capabilities, rating_scale},
     model::LibrarySection,
@@ -68,7 +68,7 @@ async fn execute(
             .send_with_query(Method::GET, path, &query)
             .await
         {
-            return Ok(WriteResult::uncertain(write.item, native_failure(error)));
+            return Ok(WriteResult::uncertain(write.item, error.into()));
         }
     }
     Ok(match get(connection, section, &write.item).await {

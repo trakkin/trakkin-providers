@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{Timestamp, library::*};
 
-use super::{AniListAdapter, errors::native_failure};
+use super::AniListAdapter;
 use crate::mapping::MediaDomain;
 
 #[derive(Deserialize, Serialize)]
@@ -99,8 +99,7 @@ impl AniListAdapter {
                 include_str!("../queries/library_events.graphql"),
                 &variables,
             )
-            .await
-            .map_err(native_failure)?;
+            .await?;
         let more = response.page.page_info.has_next_page;
         if response.page.activities.len() > limit as usize {
             return Err(Failure::new(
