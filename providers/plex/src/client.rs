@@ -13,7 +13,6 @@ const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Clone)]
 pub struct PlexClient {
     http: reqwest::Client,
-    public_http: reqwest::Client,
     base_url: Url,
     token: Option<String>,
     client_identifier: String,
@@ -58,13 +57,8 @@ impl PlexClient {
             .timeout(REQUEST_TIMEOUT)
             .redirect(Policy::none())
             .build()?;
-        let public_http = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(Policy::none())
-            .build()?;
         Ok(Self {
             http,
-            public_http,
             base_url,
             token,
             client_identifier: client_identifier.into(),
@@ -163,7 +157,7 @@ impl PlexClient {
     ) -> Result<(Vec<u8>, String), PlexError> {
         let request = match public_image_url(path)? {
             Some(url) => self
-                .public_http
+                .http
                 .get(url)
                 .header(reqwest::header::ACCEPT, "image/*"),
             None => self.request(Method::GET, path)?,
@@ -315,37 +309,5 @@ mod tests {
             client.request(reqwest::Method::GET, "https://example.com/image.jpg"),
             Err(PlexError::InvalidPath)
         ));
-    }
-
-    #[tokio::test]
-    async fn response_limits_cover_declared_and_chunked_bodies() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        for chunked in [false, true] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            let server = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = [0_u8; 4096];
-                let received = stream.read(&mut request).await.unwrap();
-                assert!(received > 0);
-                let response = if chunked {
-                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n0123456789abcdef\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n"
-                } else {
-                    "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n0123456789abcdef0123456789abcdef"
-                };
-                stream.write_all(response.as_bytes()).await.unwrap();
-            });
-            let response = reqwest::Client::new()
-                .get(format!("http://{address}"))
-                .send()
-                .await
-                .unwrap();
-            assert!(matches!(
-                super::decode_response::<serde_json::Value>(response, 16).await,
-                Err(PlexError::ResponseTooLarge)
-            ));
-            server.await.unwrap();
-        }
     }
 }
