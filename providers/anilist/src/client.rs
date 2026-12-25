@@ -459,21 +459,4 @@ fn retry_seconds(headers: &HeaderMap, now: SystemTime) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quota_delay_respects_http_dates_and_later_reset_times() {
-        let now = UNIX_EPOCH + Duration::from_millis(1250);
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "retry-after",
-            "Thu, 01 Jan 1970 00:00:06 GMT".parse().unwrap(),
-        );
-        assert_eq!(retry_seconds(&headers, now), 5);
-        headers.insert("x-ratelimit-reset", "12".parse().unwrap());
-        assert_eq!(retry_seconds(&headers, now), 11);
-        headers.insert("retry-after", u64::MAX.into());
-        assert_eq!(retry_seconds(&headers, now), 3600);
-    }
-}
+mod tests;

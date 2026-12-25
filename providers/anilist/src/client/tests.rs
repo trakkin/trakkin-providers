@@ -1,9 +1,25 @@
 use serde_json::json;
-use trakkin_provider_anilist::client::{AniListClient, AniListError};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{header, method},
 };
+
+use super::*;
+
+#[test]
+fn quota_delay_respects_http_dates_and_later_reset_times() {
+    let now = UNIX_EPOCH + Duration::from_millis(1250);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "retry-after",
+        "Thu, 01 Jan 1970 00:00:06 GMT".parse().unwrap(),
+    );
+    assert_eq!(retry_seconds(&headers, now), 5);
+    headers.insert("x-ratelimit-reset", "12".parse().unwrap());
+    assert_eq!(retry_seconds(&headers, now), 11);
+    headers.insert("retry-after", u64::MAX.into());
+    assert_eq!(retry_seconds(&headers, now), 3600);
+}
 
 #[tokio::test]
 async fn authenticated_post_preserves_typed_data_and_never_interpolates_credentials() {

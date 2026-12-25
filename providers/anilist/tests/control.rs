@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::process::Command;
-use trakkin_provider_anilist::{AniListAdapter, mapping};
+use trakkin_provider_anilist::AniListAdapter;
 use trakkin_provider_sdk::control::{ProviderControl, model::*};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -175,11 +175,11 @@ async fn read_image_checks_the_owner_and_rejects_an_untrusted_host() {
     for image in [
         ImageReference::ConnectionIcon("https://s4.anilist.co/other.png".into()),
         ImageReference::SourceIcon {
-            source: mapping::key("anime:20"),
+            source: Key::new("anilist", "anime:20"),
             key: avatar.clone(),
         },
         ImageReference::ItemArtwork {
-            source: mapping::key("anime:21"),
+            source: Key::new("anilist", "anime:21"),
             item: "1".into(),
             key: avatar.clone(),
         },
