@@ -12,3 +12,5 @@
 **/*.rs.bk
 **/rustc-ice-*.txt
 dist/
+docs/
+providers/*/docs/

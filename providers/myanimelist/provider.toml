@@ -7,6 +7,7 @@ platforms = ["linux/amd64", "linux/arm64"]
 protocol = "1.0"
 repo = "https://github.com/trakkin/trakkin-providers"
 homepage = "https://myanimelist.net"
+documentation = "https://trakkin.dev/providers/myanimelist/"
 license = "Apache-2.0"
 maintainer = { name = "Trakkin", url = "https://trakkin.dev" }
 release_notes = "https://github.com/trakkin/trakkin-providers/releases"

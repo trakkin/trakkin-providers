@@ -1,0 +1,6 @@
+{
+  "title": "Official Providers",
+  "icon": "Plug",
+  "root": true,
+  "pages": ["index", "..."]
+}
