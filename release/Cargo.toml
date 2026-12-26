@@ -20,7 +20,7 @@ serde_json = "1.0.157"
 tempfile = "3.27.0"
 time = { version = "0.3.55", default-features = false, features = ["macros", "parsing", "std"] }
 toml = "1.2.3"
-trakkin-provider-release = { git = "https://github.com/trakkin/trakkin.git", rev = "c8d706592ff6441a8e251f5ddf2c12ce1995e589" }
+trakkin-provider-release = { git = "https://github.com/trakkin/trakkin.git", rev = "fb52933f8cdd50ea968e7d5cdc437c9b66bc42c0" }
 
 [workspace]
 

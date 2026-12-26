@@ -34,7 +34,7 @@ wiremock = "0.6.5"
 [workspace]
 
 [workspace.dependencies]
-trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "c8d706592ff6441a8e251f5ddf2c12ce1995e589" }
+trakkin-provider-sdk = { git = "https://github.com/trakkin/trakkin.git", rev = "fb52933f8cdd50ea968e7d5cdc437c9b66bc42c0" }
 
 [profile.dev]
 debug = "line-tables-only"
